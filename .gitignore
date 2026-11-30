@@ -1,1 +1,3 @@
 .rpi/.resource-lease
+.rpi/extensions/.dev/*
+target/*

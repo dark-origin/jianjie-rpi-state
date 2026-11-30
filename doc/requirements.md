@@ -49,7 +49,7 @@ rpi 的 TUI footer 原生提供两行状态（cwd/分支行与 token/成本行�
 
 **FR-1.2 渲染**
 
-- FR-1.2.1 通过 `UiComponent`（action 22）注册面板组件，slot 固定 `sidebar.left`（dock 栈中位于输入框上方，`RegularPanels` 区域，仅 Regular TUI 模式渲染）；组件 id 固定 `status-line`，border 关闭。
+- FR-1.2.1 通过 `UiComponent`（action 22）注册面板组件，slot 固定 `overlay` + `anchor: bottom-center`（悬浮定位在输入框上方——宿主 dock 的 `margin.bottom` 已扣除输入框/toolbar/footer 高度，bottom anchor 的面板底部正好贴 dock 顶）。**不用 `sidebar.left`**：Windows/Linux 默认 TUI mode 为 Fullscreen，该槽位会渲染成对话区左侧栏（`panels.rs` 的 `regular_mode` 分支），位置错误；Regular mode（macOS）下 overlay 同样有效。组件 id 固定 `status-line`，border 关闭，`maxHeight: 1`。
 - FR-1.2.2 格式（字段可经配置裁剪）：
   `π ▶ <model> ▶ <thinking> ▶ <cwd> ▶ ⑂ <branch> *N ?M ▶ ──N%──┃ ▶ 💾 <cacheRead> ▶ ⤵ <in> ▶ ⤴ <out> ▶ $<cost> ▶ ⏱ <elapsed> ▶ <HH:MM>`
 - FR-1.2.3 段间分隔符 `▶`；字段缺数据时整段隐藏，不留空段。
@@ -135,7 +135,7 @@ rpi 的 TUI footer 原生提供两行状态（cwd/分支行与 token/成本行�
 ## 5. 边界与已知限制
 
 1. 状态栏与摘要面板依赖 `UiComponent`（action 22）与对应槽位；宿主不支持该 action 时两者降级为 `SetStatus` footer 文本行（位置退化为内置 footer 之下），并提示升级。
-2. 状态栏 `sidebar` 槽位仅在 Regular TUI 模式渲染；其他 TUI 模式下降级为 `footer.after` 行。
+2. 状态栏改用 `overlay` 槽位后不区分 TUI mode；overlay 依赖宿主的 `Panels::sync_viewport`（实测注册即生效，rc=0）。
 3. 上下文百分比依赖内置模型 context window 表，未知模型隐藏该段；数值为估算。
 4. tok/s 为近似值，默认关闭。
 5. Ctrl+E 在草稿非空时不可达（宿主按键路由限制），故默认 F2。
@@ -157,6 +157,6 @@ rpi 的 TUI footer 原生提供两行状态（cwd/分支行与 token/成本行�
 |---|---|---|
 | Q1 | `IndependentRun.start` 从事件回调后台线程调用是否被宿主接受 | M3 用 `rpi dev-local` 实测；被拒则改注册后台工具承载模型调用 |
 | Q2 | `sidebar`/`footer.after` 面板是否透传 ANSI 颜色（`Panel::render` 有 `strip_ansi` 路径，需实测确认适用范围） | M1 实测，不透传则保持纯文本 |
-| Q5 | `UiComponent` 面板在 `footer.after` 槽位与内置 footer 的相邻顺序、`order` 字段取值 | M3 实测 |
+| Q5 | ~~面板排序~~ 已收口：Windows/Linux 默认 Fullscreen mode 下 `sidebar.left` 渲染为左侧栏（位置错误），改用 `overlay + bottom-center`（悬浮 dock 顶 = 输入框上方）；`footer.after` 无 mode 差异 | 已解决 |
 | Q3 | F2 与现有键位/用户习惯冲突时的可配置键位 | M5 提供 register key 名配置（仅功能键集合） |
 | Q4 | 模型 context window 表的维护范围与更新方式 | M2 先内置常用模型表，预留配置覆盖项 |
