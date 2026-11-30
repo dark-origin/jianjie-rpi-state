@@ -24,8 +24,13 @@ fn ac11_status_line_performance_fields() {
         tools: 2,
         ..Default::default()
     };
-    let line = compose_status_line(&store, None, true);
-    assert!(line.contains("⚡ 54t/s"));
+    let line = compose_status_line(
+        &store,
+        None,
+        true,
+        &jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+    );
+    assert!(line.contains("⚡ 54.0 tok/s"));
     assert!(line.contains("◷ 2.4s"));
     assert!(line.contains("◆ 214K"));
     assert!(line.contains("↻ 1"));
@@ -44,8 +49,18 @@ fn ac13_git_parse() {
 #[test]
 fn ac14_compose_never_panics_on_empty() {
     let store = jianjie_rpi_state::events::StateStore::default();
-    let _ = compose_status_line(&store, None, false);
-    let _ = compose_status_line(&store, None, true);
+    let _ = compose_status_line(
+        &store,
+        None,
+        false,
+        &jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+    );
+    let _ = compose_status_line(
+        &store,
+        None,
+        true,
+        &jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+    );
 }
 
 // ---- FR-2 brief ----
@@ -77,5 +92,8 @@ fn ac31_enhance_template_sections() {
 fn ac33_f2_only_press() {
     assert!(is_enhance_key(r#"{"key":"f2","kind":"press"}"#, "f2"));
     assert!(!is_enhance_key(r#"{"key":"f2","kind":"release"}"#, "f2"));
-    assert!(!is_enhance_key(r#"{"key":"f2","kind":"press","ctrl":true}"#, "f2"));
+    assert!(!is_enhance_key(
+        r#"{"key":"f2","kind":"press","ctrl":true}"#,
+        "f2"
+    ));
 }

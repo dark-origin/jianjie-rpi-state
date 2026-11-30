@@ -53,6 +53,16 @@ pub struct StateStore {
     /// 首次消息文本更新前是否等待中（用于等待提示，FR-1.1.9 可选）。
     /// 代理是否在运行（AgentStart/AgentEnd 维护）。
     pub running: bool,
+    /// 流式进行中已收到的可见字符数（delta 累积；用于实时 tok/s 估算）。
+    pub inflight_chars: u64,
+    /// 当前回合已估算 token 数（chars/4 近似，MessageEnd 由 usage 替换）。
+    pub inflight_tokens_est: u64,
+    /// 当前回合开始时刻（MessageStart assistant，运行中每秒 tick）。
+    pub turn_start: Option<Instant>,
+    /// 会话 id 前 8 位（session 段）。
+    pub session_id_short: String,
+    /// git staged 计数（+N）。
+    pub git_staged: u64,
 }
 
 /// 回调共享上下文：`user_data` 裸指针指向的内容。
@@ -163,6 +173,15 @@ pub fn on_event(ctx: &EventContext, tag: EventTag, data: &str) -> bool {
         // usage 数据源：headless 下宿主不分发 MessageEnd payload，
         // AfterProviderResponse(14) 带 data payload 且含完整 usage（实测）。
         // 条件兼容两者：kind=assistant（MessageEnd）或 role=assistant（After）。
+        EventTag::MessageStart => {
+            // assistant 消息开始：回合计时起点 + tok/s 分母起点（OMP message_start 分支）。
+            if v.get("kind").and_then(serde_json::Value::as_str) == Some("assistant") {
+                if let Ok(mut s) = ctx.store.lock() {
+                    s.turn_start = Some(Instant::now());
+                }
+            }
+            true
+        }
         EventTag::AfterProviderResponse | EventTag::MessageEnd => {
             let is_assistant = v.get("kind").and_then(serde_json::Value::as_str)
                 == Some("assistant")
@@ -186,10 +205,18 @@ pub fn on_event(ctx: &EventContext, tag: EventTag, data: &str) -> bool {
                     if let Some(start) = s.request_start.take() {
                         let secs = start.elapsed().as_secs_f64();
                         s.last_latency = Some(secs);
-                        if secs > 0.0 && output > 0 {
-                            s.last_speed = Some(output as f64 / secs);
-                        }
                     }
+                    // tok/s 分母 = 消息自身流式跨度（OMP calculateTokensPerSecond：
+                    // assistant.timestamp → end，不含请求排队与工具间隙），加 100ms
+                    // 门槛防抖（OMP MIN_DURATION_MS）。不足门槛保留上一次读数。
+                    let span = s
+                        .turn_start
+                        .map(|t| t.elapsed().as_secs_f64())
+                        .unwrap_or(0.0);
+                    if span >= 0.1 && output > 0 {
+                        s.last_speed = Some(output as f64 / span);
+                    }
+                    s.turn_start = None;
                     // 60s 滑动窗口（TPM）。
                     let turn = s.last_turn_tokens;
                     s.recent.push_back((Instant::now(), turn));
@@ -239,24 +266,46 @@ pub fn on_event(ctx: &EventContext, tag: EventTag, data: &str) -> bool {
             true
         }
         EventTag::MessageUpdate => {
-            // 捕获首个非空 delta 作为 TTFT 终点（官方 lib.rs:207 同源）。
+            // 捕获首个非空 delta 作为 TTFT 终点（官方 lib.rs:207 同源）；
+            // 同时累积字符数做实时 tok/s 估算（OMP meter.push 的轻量等价：
+            // 无本地分词器，用 chars/4 近似 token，流式过程中持续更新）。
             let ev = v.get("assistantMessageEvent").unwrap_or(&v);
             let ty = ev
                 .get("type")
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or("");
-            let has_delta = ev
+            let delta = ev
                 .get("delta")
                 .and_then(serde_json::Value::as_str)
-                .is_some_and(|s| !s.is_empty());
-            if matches!(ty, "text_delta" | "thinking_delta" | "toolcall_delta") && has_delta {
+                .unwrap_or("");
+            if matches!(ty, "text_delta" | "thinking_delta" | "toolcall_delta") && !delta.is_empty()
+            {
                 if let Ok(mut s) = ctx.store.lock() {
                     if s.first_token_at.is_none() {
                         s.first_token_at = Some(Instant::now());
                     }
+                    s.inflight_chars += delta.chars().count() as u64;
+                    // 实时速度：估算 token ÷ 消息流式跨度（OMP isStreaming 分支）。
+                    if let Some(t0) = s.turn_start {
+                        let secs = t0.elapsed().as_secs_f64();
+                        if secs >= 0.1 {
+                            let est = s.inflight_chars / 4;
+                            if est > 0 {
+                                s.last_speed = Some(est as f64 / secs);
+                            }
+                        }
+                    }
                 }
+                // delta 显著变化时触发刷新（限流：每 200 字符一次），
+                // 其余由 1s 定时线程兜底。
+                let repaint = ctx
+                    .store
+                    .lock()
+                    .map(|s| s.inflight_chars % 200 == 0)
+                    .unwrap_or(false);
+                return repaint;
             }
-            false // delta 高频，不触发状态栏重绘
+            false
         }
         EventTag::ToolExecutionStart => {
             if let Ok(mut s) = ctx.store.lock() {
@@ -291,6 +340,14 @@ pub fn on_event(ctx: &EventContext, tag: EventTag, data: &str) -> bool {
                 }
                 if !model_id.is_empty() {
                     s.model_id = model_id;
+                }
+                // session 段：sessionId 前 8 位（OMP sessionSegment 同型）。
+                let sid = v
+                    .get("sessionId")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                if !sid.is_empty() {
+                    s.session_id_short = sid.chars().take(8).collect();
                 }
             }
             true
@@ -416,6 +473,7 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
         (EventTag::MessageUpdate, on_message_end),
         (EventTag::BeforeProviderRequest, on_message_end),
         (EventTag::AfterProviderResponse, on_message_end),
+        (EventTag::MessageStart, on_message_end),
         (EventTag::ToolExecutionStart, on_message_end),
         (EventTag::AgentStart, on_message_end),
         (EventTag::AgentEnd, on_message_end),
@@ -467,12 +525,37 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
 mod tests {
     use super::*;
 
+    #[test]
+    fn action_api_dummy_smoke() {
+        // dummy 构造器：不触宿主的合法 ActionApi（events 侧）。
+        let api = dummy_action_api();
+        assert!(api.user_data.is_null());
+    }
+
+    /// 测试占位：永不调用的空函数指针（合法构造，避免 mem::zeroed UB）。
+    fn dummy_action_api() -> crate::llm::ActionApi {
+        extern "C" fn noop_action(
+            _id: u32,
+            _args: rpi_plugin_sdk::StbStringRef,
+            _out: *mut rpi_plugin_sdk::StbString,
+            _ud: *mut std::ffi::c_void,
+        ) -> i32 {
+            -1
+        }
+        extern "C" fn noop_free(_s: rpi_plugin_sdk::StbString) {}
+        crate::llm::ActionApi {
+            runtime_action: noop_action,
+            free_string: noop_free,
+            user_data: std::ptr::null_mut(),
+        }
+    }
+
     fn ctx() -> EventContext {
         EventContext {
             store: Mutex::new(StateStore::default()),
             history: History::default(),
-            // 测试不触宿主，ActionApi 仅占位（call 不会被调用）。
-            api: crate::llm::ActionApi::dummy(),
+            // 测试不触宿主：dummy ActionApi（合法构造，避免 mem::zeroed UB）。
+            api: dummy_action_api(),
             settings: ExtensionContext::default(),
             busy: AtomicBool::new(false),
             seq: AtomicU64::new(0),
@@ -537,6 +620,36 @@ mod tests {
     }
 
     #[test]
+    fn after_provider_response_carries_usage() {
+        // 数据源实测：AfterProviderResponse payload 用 role 而非 kind。
+        let c = ctx();
+        // 速度分母 = 消息流式跨度（turn_start），先开消息。
+        assert!(on_event(
+            &c,
+            EventTag::MessageStart,
+            r#"{"kind":"assistant"}"#
+        ));
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let msg = serde_json::json!({
+            "role": "assistant",
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {"input": 4, "output": 3, "cacheRead": 3900, "cacheWrite": 0,
+                      "totalTokens": 3907, "cost": {"total": 0.2}}
+        });
+        assert!(on_event(
+            &c,
+            EventTag::AfterProviderResponse,
+            &msg.to_string()
+        ));
+        let s = c.store.lock().unwrap();
+        assert_eq!(s.input_tokens, 4);
+        assert!(s.last_speed.is_some());
+        assert!(s.last_turn_tokens > 0);
+        drop(s);
+        assert_eq!(c.history.block(3), "ok");
+    }
+
+    #[test]
     fn model_select_updates() {
         let c = ctx();
         assert!(on_event(&c, EventTag::ModelSelect, r#"{"id":"zai/glm-5"}"#));
@@ -544,10 +657,13 @@ mod tests {
     }
 
     #[test]
-    fn agent_start_resets_timer() {
+    fn agent_start_resets_timer_and_counts() {
         let c = ctx();
         assert!(on_event(&c, EventTag::AgentStart, "{}"));
-        assert!(c.store.lock().unwrap().session_start.is_some());
+        let s = c.store.lock().unwrap();
+        assert!(s.session_start.is_some());
+        assert_eq!(s.rounds, 1);
+        assert!(s.running);
     }
 
     #[test]
@@ -565,25 +681,29 @@ mod tests {
         let c = ctx();
         assert!(!on_event(&c, EventTag::MessageEnd, "not json"));
     }
-}
 
-#[cfg(test)]
-impl crate::llm::ActionApi {
-    /// 测试占位：永不调用的空函数指针（合法构造，避免 mem::zeroed UB）。
-    pub fn dummy() -> Self {
-        extern "C" fn noop_action(
-            _id: u32,
-            _args: rpi_plugin_sdk::StbStringRef,
-            _out: *mut rpi_plugin_sdk::StbString,
-            _ud: *mut std::ffi::c_void,
-        ) -> i32 {
-            -1
-        }
-        extern "C" fn noop_free(_s: rpi_plugin_sdk::StbString) {}
-        Self {
-            runtime_action: noop_action,
-            free_string: noop_free,
-            user_data: std::ptr::null_mut(),
-        }
+    #[test]
+    fn message_update_estimates_live_speed() {
+        // 流式 delta：累积字符 → 实时 tok/s（chars/4 近似）。
+        let c = ctx();
+        assert!(on_event(
+            &c,
+            EventTag::MessageStart,
+            r#"{"kind":"assistant"}"#
+        ));
+        // 1000 字符 delta → 250 估算 token。
+        let delta = "x".repeat(1000);
+        let payload = serde_json::json!({
+            "assistantMessageEvent": {"type": "text_delta", "delta": delta}
+        })
+        .to_string();
+        // 首个 delta 设 TTFT 起点；速度需要 >=0.1s——sleep 200ms 后再发。
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        on_event(&c, EventTag::MessageUpdate, &payload);
+        let s = c.store.lock().unwrap();
+        let speed = s.last_speed.unwrap_or(0.0);
+        // 250 token / ~0.2s ≈ 1250 t/s（宽边界防抖）。
+        assert!(speed > 100.0, "speed={}", speed);
+        assert_eq!(s.inflight_chars, 1000);
     }
 }

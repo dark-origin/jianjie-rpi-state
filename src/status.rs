@@ -43,13 +43,13 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
 fn probe_panel_full(api: &rpi_plugin_sdk::PluginApi) -> (i32, String) {
     api_call_probe(
         api,
-        // slot=overlay + anchor=bottom-center：悬浮在 dock 顶部（margin.bottom 已
+        // slot=overlay + anchor=bottom-left：悬浮在 dock 顶部（margin.bottom 已
         // 扣除 dock 高度），即输入框上方。两种 TUI mode 均正确（sidebar.left 在
         // Windows 默认 Fullscreen 下会渲染成对话区左侧栏，位置错误——见
         // panels.rs sync_viewport 的 regular_mode 分支，规格 Q5 收口）。
         // 参数对齐官方 rpi-run-stats：width 240（避免宽终端截断时钟）、
-        // type "text"。overlay+bottom-center 悬浮输入框上方（Q5 已收口）。
-        r#"{"op":"register","id":"status-line","type":"text","slot":"overlay","anchor":"bottom-center","visible":true,"border":false,"minScreenWidth":80,"width":240,"maxHeight":1,"offsetY":0}"#,
+        // type "text"。overlay+bottom-left 悬浮输入框上方（Q5 已收口）。
+        r#"{"op":"register","id":"status-line","type":"text","slot":"overlay","anchor":"bottom-left","visible":true,"border":false,"minScreenWidth":80,"width":240,"maxHeight":1,"offsetY":0}"#,
     )
 }
 
@@ -101,7 +101,14 @@ pub fn compose(ctx: &crate::events::EventContext) -> String {
         // 用独立缓存：构造一次全局缓存（T5.2 迁入 EventContext）。
         crate::status::global_git_cache().get(&s.cwd)
     };
-    render::compose_status_line(&s, git_info.as_ref(), ctx.settings.settings.dedup_mode)
+    // 段顺序：JJSTATE_SEGMENTS（逗号分隔），空/非法时用默认序列。
+    let segments = render::parse_segments(&std::env::var("JJSTATE_SEGMENTS").unwrap_or_default());
+    render::compose_status_line(
+        &s,
+        git_info.as_ref(),
+        ctx.settings.settings.dedup_mode,
+        &segments,
+    )
 }
 
 // 全局 git 缓存：注册期初始化（NFR-6：随注册初始化，非惰性业务单例）。

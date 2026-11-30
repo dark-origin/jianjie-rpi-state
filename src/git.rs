@@ -16,6 +16,8 @@ pub struct GitInfo {
     pub dirty: usize,
     /// 未跟踪文件数（`?M`）。
     pub untracked: usize,
+    /// 已暂存文件数（`+N`，OMP staged 段同源）。
+    pub staged: usize,
 }
 
 /// 节流状态：记录上次成功刷新时间，避免频繁起子进程。
@@ -86,20 +88,34 @@ pub fn parse(stdout: &str) -> Option<GitInfo> {
     }
     let mut dirty = 0usize;
     let mut untracked = 0usize;
+    let mut staged = 0usize;
     for line in lines {
         if line.len() < 2 {
             continue;
         }
         if line.starts_with("?? ") {
             untracked += 1;
-        } else if !line.starts_with("## ") {
-            dirty += 1;
+        } else if line.starts_with("## ") {
+            continue;
+        } else {
+            // porcelain XY 两列：X=staged 状态（非空格即有暂存变更），
+            // Y=unstaged（OMP git 段同规则）。
+            let mut chars = line.chars();
+            let x = chars.next().unwrap_or(' ');
+            if x != ' ' && x != '?' {
+                staged += 1;
+            }
+            let y = chars.next().unwrap_or(' ');
+            if y != ' ' {
+                dirty += 1;
+            }
         }
     }
     Some(GitInfo {
         branch,
         dirty,
         untracked,
+        staged,
     })
 }
 

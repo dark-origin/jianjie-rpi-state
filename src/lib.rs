@@ -49,13 +49,13 @@ fn register_all(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
     let action_api = crate::llm::ActionApi::from_api(api);
     let ctx = events::new_event_context(action_api);
     // 面板探测结果回填到 EventContext（FFI 回调据此选渲染路径）。
-    ctx.settings
-        .panel_available
-        .store(crate::status::last_probe_ok(), std::sync::atomic::Ordering::SeqCst);
+    ctx.settings.panel_available.store(
+        crate::status::last_probe_ok(),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     events::register(api, &ctx)?;
     // 注册期拉取一次执行上下文（FR-1.1.1-3：model/thinking/cwd 初始值）。
-    let (rc, body) =
-        action_api.call(rpi_plugin_sdk::RuntimeActionId::GetExecutionContext, "{}");
+    let (rc, body) = action_api.call(rpi_plugin_sdk::RuntimeActionId::GetExecutionContext, "{}");
     if rc == 0 {
         let _ = events::on_event(
             &ctx,
