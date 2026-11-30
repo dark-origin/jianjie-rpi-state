@@ -1,0 +1,8 @@
+{
+  "name": "jianjie-rpi-state",
+  "description": "omp 风格会话状态栏：输入框上方居左单行显示模型、git 三态、上下文占用、cache 命中率、实时 token 速度、回合/请求/工具计数等 20 个可配置段；消息提交后自动生成 150 字需求摘要；F2 一键 AI 增强提示词。",
+  "descriptionEn": "omp-style session status line: a left-aligned single row above the editor with 20 configurable segments covering model, git tri-state counts, context usage, cache hit rate, live token throughput, turn/request/tool counters; auto-generates a 150-char task brief after each message; F2 one-key AI prompt enhancement.",
+  "version": "0.1.0",
+  "type": "extension",
+  "license": "MIT"
+}
