@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn usage_accumulates() {
-        let mut c = ctx();
+        let c = ctx();
         let usage = serde_json::json!({
             "input": 100, "output": 50, "cacheRead": 200, "cacheWrite": 30,
             "totalTokens": 380, "cost": {"total": 0.25}
@@ -583,7 +583,7 @@ mod tests {
 
     #[test]
     fn usage_missing_fields_are_zero() {
-        let mut c = ctx();
+        let c = ctx();
         apply_usage(&mut c.store.lock().unwrap(), &serde_json::json!({}));
         let s = c.store.lock().unwrap();
         assert_eq!(s.input_tokens, 0);

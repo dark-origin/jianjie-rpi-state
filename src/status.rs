@@ -119,6 +119,14 @@ pub fn global_git_cache() -> &'static GitCache {
     GIT_CACHE.get_or_init(GitCache::new)
 }
 
+/// 注册期探测结果的存储（注册期写入，FFI 回调读取）。
+static PANEL_OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// 读取注册期 UiComponent 探测结果（true=面板可用）。
+pub fn last_probe_ok() -> bool {
+    PANEL_OK.get().copied().unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,12 +141,4 @@ mod tests {
         let b = cache.get(".");
         assert_eq!(a, b);
     }
-}
-
-/// 注册期探测结果的存储（注册期写入，FFI 回调读取）。
-static PANEL_OK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// 读取注册期 UiComponent 探测结果（true=面板可用）。
-pub fn last_probe_ok() -> bool {
-    PANEL_OK.get().copied().unwrap_or(false)
 }

@@ -108,7 +108,7 @@ pub fn shorten_cwd(cwd: &str) -> String {
         .unwrap_or_default();
     let home_trimmed: String = home.trim_matches(|c| seps.contains(&c)).to_owned();
     if home_trimmed.is_empty() {
-        return format!("{}", cwd);
+        return cwd.to_string();
     }
     if cwd == home_trimmed {
         return "~".to_owned();
@@ -119,7 +119,7 @@ pub fn shorten_cwd(cwd: &str) -> String {
             return format!("~{}{}", sep, rest);
         }
     }
-    format!("{}", cwd)
+    cwd.to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -458,7 +458,7 @@ mod tests {
         let store = base_store();
         let line = compose_status_line(&store, None, false, DEFAULT_SEGMENTS);
         assert!(line.starts_with("π ▶ zai/glm-5.3-flash ▶ medium"));
-        assert!(line.contains("💾") == false);
+        assert!(!line.contains("💾"));
         // dedup=false：token/cost 段在 DEFAULT_SEGMENTS 中没有独立段（并入 Σ），
         // 但 cost 段有。
         assert!(line.contains("$0.49"));

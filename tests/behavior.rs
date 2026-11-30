@@ -28,7 +28,7 @@ fn ac11_status_line_performance_fields() {
         &store,
         None,
         true,
-        &jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+        jianjie_rpi_state::render::DEFAULT_SEGMENTS,
     );
     assert!(line.contains("⚡ 54.0 tok/s"));
     assert!(line.contains("◷ 2.4s"));
@@ -53,13 +53,13 @@ fn ac14_compose_never_panics_on_empty() {
         &store,
         None,
         false,
-        &jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+        jianjie_rpi_state::render::DEFAULT_SEGMENTS,
     );
     let _ = compose_status_line(
         &store,
         None,
         true,
-        &jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+        jianjie_rpi_state::render::DEFAULT_SEGMENTS,
     );
 }
 

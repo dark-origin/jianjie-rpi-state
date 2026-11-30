@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn env_flag_parses() {
         // env_flag 逻辑已内联在 default；此处验证解析规则本身。
-        assert!(!matches!("0", "0" | "false" | "off" | "no") == false);
+        assert!(matches!("0", "0" | "false" | "off" | "no"));
         assert!(matches!("false", "0" | "false" | "off" | "no"));
     }
 }
