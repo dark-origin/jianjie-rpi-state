@@ -17,6 +17,9 @@ pub const SEPARATOR: &str = " ▶ ";
 const CONTEXT_WINDOWS: &[(&str, u64)] = &[
     ("glm-4.6", 200_000),
     ("glm-4.5", 128_000),
+    // glm-5.3 实测窗口 1.0M（宿主 footer 同值）；更宽泛的 glm-5 放在
+    // 更短片段之后不会被优先匹配（下面按片段长度降序排序）。
+    ("glm-5.3", 1_000_000),
     ("glm-5", 200_000),
     ("claude-sonnet-4", 200_000),
     ("claude-opus-4", 200_000),
@@ -34,13 +37,20 @@ const CONTEXT_WINDOWS: &[(&str, u64)] = &[
     ("qwen-max", 32_768),
 ];
 
-/// 按模型 id 查询 context window（小写包含匹配；未知模型返回 None）。
+/// 按模型 id 查询 context window（小写包含匹配；多个命中取最长片段——
+/// 避免 "glm-5.3-flash" 被宽泛的 "glm-5" 抢先匹配到错误窗口）。
 pub fn context_window(model_id: &str) -> Option<u64> {
     let lower = model_id.to_lowercase();
-    CONTEXT_WINDOWS
-        .iter()
-        .find(|(frag, _)| lower.contains(frag))
-        .map(|(_, window)| *window)
+    let mut best: Option<(usize, u64)> = None;
+    for (frag, window) in CONTEXT_WINDOWS {
+        if lower.contains(frag) {
+            let len = frag.chars().count();
+            if best.is_none_or(|(bl, _)| len > bl) {
+                best = Some((len, *window));
+            }
+        }
+    }
+    best.map(|(_, w)| w)
 }
 
 /// 格式化 token 数：六级单位，四列预算（对齐 OMP formatNumber）。
@@ -502,9 +512,20 @@ mod tests {
 
     #[test]
     fn context_bar_with_window() {
-        let store = base_store();
+        let mut store = base_store();
+        store.model_id = "glm-5".into(); // 命中 200K 表项
         let line = compose_status_line(&store, None, true, DEFAULT_SEGMENTS);
         assert!(line.contains("──9%──┃ 18K/200K"));
+    }
+
+    #[test]
+    fn context_longest_fragment_wins() {
+        // glm-5.3-flash 应命中更长的 "glm-5.3"（1M）而非 "glm-5"（200K）。
+        let mut store = base_store();
+        store.model_id = "zai/glm-5.3-flash".into();
+        store.last_context_tokens = 18_000;
+        let line = compose_status_line(&store, None, true, DEFAULT_SEGMENTS);
+        assert!(line.contains("──2%──┃ 18K/1.0M"));
     }
 
     #[test]
@@ -632,6 +653,6 @@ mod debug_checks {
             ..Default::default()
         };
         let seg = render_segment(SegmentId::Context, &store, None, true).unwrap();
-        assert_eq!(seg, "──9%──┃ 18K/200K");
+        assert_eq!(seg, "──2%──┃ 18K/1.0M");
     }
 }
