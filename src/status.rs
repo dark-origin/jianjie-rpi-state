@@ -43,13 +43,12 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
 fn probe_panel_full(api: &rpi_plugin_sdk::PluginApi) -> (i32, String) {
     api_call_probe(
         api,
-        // slot=overlay + anchor=bottom-left：悬浮在 dock 顶部（margin.bottom 已
-        // 扣除 dock 高度），即输入框上方。两种 TUI mode 均正确（sidebar.left 在
-        // Windows 默认 Fullscreen 下会渲染成对话区左侧栏，位置错误——见
-        // panels.rs sync_viewport 的 regular_mode 分支，规格 Q5 收口）。
-        // 参数对齐官方 rpi-run-stats：width 240（避免宽终端截断时钟）、
-        // type "text"。overlay+bottom-left 悬浮输入框上方（Q5 已收口）。
-        r#"{"op":"register","id":"status-line","type":"text","slot":"overlay","anchor":"bottom-left","visible":true,"border":false,"minScreenWidth":80,"width":240,"maxHeight":1,"offsetY":0}"#,
+        // slot=footer.after：dock 栈行（非 overlay）。**不可用 overlay 槽位**——
+        // 宿主 tui_alt_screen::handle_selection_mouse_event 在 has_overlay()
+        // 时直接禁用全部文本选择（实测导致 TUI 内容无法选中/复制）。
+        // footer.after 为被动栈行，不影响选择；两种 TUI mode 均渲染。
+        // 参数对齐官方 rpi-run-stats（width 240 / type text / maxHeight 1）。
+        r#"{"op":"register","id":"status-line","type":"text","slot":"footer.after","width":240,"maxHeight":1,"border":false,"visible":true,"minScreenWidth":80}"#,
     )
 }
 
