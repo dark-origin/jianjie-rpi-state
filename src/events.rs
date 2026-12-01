@@ -107,6 +107,8 @@ static EVENT_CONTEXT: std::sync::OnceLock<Mutex<Option<Arc<EventContext>>>> =
 
 /// 定时刷新线程的停止标志（SessionShutdown 置位）。
 static SHUTDOWN_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// 定时线程的 JoinHandle（finish_shutdown 时 join，防 reload 后旧线程写 stale bridge）。
+static TIMER_JOIN: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
 /// 创建回调上下文。
 pub fn new_event_context(api: ActionApi) -> Arc<EventContext> {
@@ -491,15 +493,13 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
         if rc != 0 {
             return Err(rc);
         }
-        // 实时刷新：1 秒定时线程（对齐官方 rpi-run-stats 的 start_timer）。
-        // 每秒 compose+write；内容未变化时宿主 revision 机制挡住重绘。
     }
     // 线程持 EventContext 弱引用 + ActionApi 快照；SessionShutdown 时由
     // SHUTDOWN_FLAG 置位自退（NFR-6：注册期资源，reload 前清理）。
     let timer_ctx = std::sync::Arc::downgrade(ctx);
     let timer_api = ctx.api;
     SHUTDOWN_FLAG.store(false, std::sync::atomic::Ordering::SeqCst);
-    std::thread::spawn(move || {
+    let handle = std::thread::spawn(move || {
         while !SHUTDOWN_FLAG.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_secs(1));
             if SHUTDOWN_FLAG.load(std::sync::atomic::Ordering::SeqCst) {
@@ -508,9 +508,6 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
             let Some(ctx) = timer_ctx.upgrade() else {
                 break; // 会话结束，EventContext 已释放
             };
-            if !ctx.settings.settings.status_enabled {
-                continue;
-            }
             let text = crate::status::compose(&ctx);
             let _ = crate::status::write_text(
                 &timer_api,
@@ -521,7 +518,34 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
             );
         }
     });
+    if let Ok(mut slot) = TIMER_JOIN.lock() {
+        *slot = Some(handle);
+    }
+    // 注册生命周期钩子：reload/卸载时宿主先调 begin（置停标志），线程自退；
+    // 再调 finish（join），确保旧线程不会向 reload 后的宿主写 stale bridge。
+    if let Some(lifecycle) = api.register_plugin_lifecycle {
+        let rc = lifecycle(begin_shutdown, finish_shutdown, user_data);
+        if rc != 0 {
+            return Err(rc);
+        }
+    }
     Ok(())
+}
+
+/// 宿主 begin_shutdown（reload/卸载前）：置停定时线程。
+extern "C" fn begin_shutdown(_owner: *mut std::ffi::c_void) {
+    SHUTDOWN_FLAG.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// 宿主 finish_shutdown：join 定时线程（skill：返回 0 才允许卸载库）。
+extern "C" fn finish_shutdown(_owner: *mut std::ffi::c_void) -> i32 {
+    SHUTDOWN_FLAG.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Ok(mut slot) = TIMER_JOIN.lock() {
+        if let Some(handle) = slot.take() {
+            let _ = handle.join();
+        }
+    }
+    0
 }
 
 #[cfg(test)]
