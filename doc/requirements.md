@@ -49,7 +49,7 @@ rpi 的 TUI footer 原生提供两行状态（cwd/分支行与 token/成本行�
 
 **FR-1.2 渲染**
 
-- FR-1.2.1 通过 `UiComponent`（action 22）注册面板组件，slot 固定 `overlay` + `anchor: bottom-center`（悬浮定位在输入框上方——宿主 dock 的 `margin.bottom` 已扣除输入框/toolbar/footer 高度，bottom anchor 的面板底部正好贴 dock 顶）。**不用 `sidebar.left`**：Windows/Linux 默认 TUI mode 为 Fullscreen，该槽位会渲染成对话区左侧栏（`panels.rs` 的 `regular_mode` 分支），位置错误；Regular mode（macOS）下 overlay 同样有效。组件 id 固定 `status-line`，border 关闭，`maxHeight: 1`。
+- FR-1.2.1 通过 `UiComponent`（action 22）注册面板组件，slot 固定 `footer.after`（dock 栈被动行，输入框下方）。**不可用 `overlay` 槽位**：宿主在存在任何可见 overlay 时禁用全部鼠标选择/复制（`tui_alt_screen::handle_selection_mouse_event` 的 `has_overlay()` 早退），实测导致 TUI 内容无法选中。`footer.after` 为被动栈行，选择不受影响，两种 TUI mode 均渲染。组件 id 固定 `status-line`，border 关闭，`maxHeight: 1`。位置为输入框下方（与内置 footer 相邻）。
 - FR-1.2.2 格式（字段可经配置裁剪）：
   `π ▶ <model> ▶ <thinking> ▶ <cwd> ▶ ⑂ <branch> *N ?M ▶ ──N%──┃ ▶ 💾 <cacheRead> ▶ ⤵ <in> ▶ ⤴ <out> ▶ $<cost> ▶ ⏱ <elapsed> ▶ <HH:MM>`
 - FR-1.2.3 段间分隔符 `▶`；字段缺数据时整段隐藏，不留空段。
