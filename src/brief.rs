@@ -11,10 +11,9 @@ use crate::llm;
 use rpi_plugin_sdk::RuntimeActionId;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// 摘要面板组件 id（FR-2.3.1）。
-pub const BRIEF_PANEL_ID: &str = "brief-line";
 /// 摘要最大字符数（FR-2.2.3 ≤150 字）。
 pub const BRIEF_MAX_CHARS: usize = 150;
 
@@ -50,14 +49,9 @@ pub fn clamp_brief(text: &str) -> String {
 }
 
 /// 注册 BeforeAgentStart 处理器（FFI 接线在 events.rs）。
-pub fn register(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
-    // 摘要面板：footer.after（输入框下方、与内置 footer 相邻），起始隐藏；
-    // 参数对齐官方 rpi-run-stats（width 240 / maxHeight 1 / type text）。
-    let (_rc, _body) = rpi_plugin_sdk::call_action!(
-        api,
-        RuntimeActionId::UiComponent,
-        r#"{"op":"register","id":"brief-line","type":"text","slot":"footer.after","width":240,"maxHeight":1,"border":false,"visible":false}"#
-    );
+pub fn register(_api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
+    // 摘要不再注册独立面板：与状态栏共用 status-line 单行（footer.after），
+    // 避免输入框下方拆成两行。摘要显示期间由 brief_until 挡住常规覆盖。
     Ok(())
 }
 
@@ -112,8 +106,10 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
         }
     });
 }
-
-/// 写摘要面板；写前确认 seq 仍是最新（FR-2.3.2 连续提交以最新为准）。
+/// 写摘要到 status-line 面板（与状态栏共用单行，FR-2.3.1 修订）。
+///
+/// brief_until 挡住 1s 定时线程的常规覆盖，到期自动恢复状态栏内容。
+/// 写前确认 seq 仍是最新（FR-2.3.2 连续提交以最新为准）。
 fn set_brief_text(ctx: &EventContext, text: &str, seq: u64) {
     // 最新序号检查：只有当自己不落后于最新 seq 时才落盘。
     let latest = ctx.seq.load(Ordering::SeqCst);
@@ -121,29 +117,20 @@ fn set_brief_text(ctx: &EventContext, text: &str, seq: u64) {
         return;
     }
     if let Ok(mut slot) = ctx.settings.brief_text.lock() {
-        *slot = text.to_string();
+        *slot = format!("{}", text);
+    }
+    // 摘要显示窗口：到期后定时线程恢复常规状态栏文本。
+    let clear_ms = ctx.settings.settings.brief_clear_ms;
+    if let Ok(mut until) = ctx.brief_until.lock() {
+        *until = Some(Instant::now() + std::time::Duration::from_millis(clear_ms));
     }
     let quoted = serde_json::json!(text);
     let payload = format!(
         "{{\"op\":\"update\",\"id\":\"{}\",\"text\":{}}}",
-        BRIEF_PANEL_ID, quoted
+        crate::status::PANEL_ID,
+        quoted
     );
     let _ = ctx.api.call(RuntimeActionId::UiComponent, payload.as_str());
-    // 面板起始隐藏，有内容时显示（清除走 hide）。
-    let _ = ctx.api.call(
-        RuntimeActionId::UiComponent,
-        format!("{{\"op\":\"show\",\"id\":\"{}\"}}", BRIEF_PANEL_ID).as_str(),
-    );
-    // FR-2.3.2：60s 后自动清除（detach 线程，不阻塞回调）。
-    let clear_api = ctx.api;
-    let clear_ms = ctx.settings.settings.brief_clear_ms;
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(clear_ms));
-        let _ = clear_api.call(
-            RuntimeActionId::UiComponent,
-            format!("{{\"op\":\"hide\",\"id\":\"{}\"}}", BRIEF_PANEL_ID).as_str(),
-        );
-    });
 }
 
 #[cfg(test)]

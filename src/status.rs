@@ -8,6 +8,7 @@
 use crate::git::GitCache;
 use crate::render;
 use rpi_plugin_sdk::RuntimeActionId;
+use std::time::Instant;
 
 /// 面板组件 id（FR-1.2.1）。
 pub const PANEL_ID: &str = "status-line";
@@ -92,6 +93,19 @@ pub fn write_text(api: &crate::llm::ActionApi, panel: bool, text: &str) -> Resul
 ///
 /// 从 `EventContext` 读取快照，git 段经节流缓存采集。
 pub fn compose(ctx: &crate::events::EventContext) -> String {
+    // FR-2.3.2：brief 摘要显示窗口内，状态栏面板显示摘要（定时线程到期后
+    // 自然恢复常规内容，无需独立清除线程）。
+    if let Ok(until) = ctx.brief_until.lock() {
+        if let Some(t) = until.as_ref() {
+            if Instant::now() < *t {
+                if let Ok(text) = ctx.settings.brief_text.lock() {
+                    if !text.is_empty() {
+                        return text.to_owned();
+                    }
+                }
+            }
+        }
+    }
     let Ok(s) = ctx.store.lock() else {
         return String::new();
     };

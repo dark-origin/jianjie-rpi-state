@@ -80,7 +80,7 @@ rpi 的 TUI footer 原生提供两行状态（cwd/分支行与 token/成本行�
 
 **FR-2.3 展示与清理**
 
-- FR-2.3.1 结果经 `UiComponent` 注册的第二块面板渲染，slot 固定 `footer.after`（dock 栈中位于输入框下方、与内置 footer 相邻）；组件 id 固定 `brief-line`，border 关闭，内容前缀 `✎ `；超长按 150 字截断。
+- FR-2.3.1（修订）摘要与状态栏**共用同一个面板**（`status-line`，`footer.after` 单行）：摘要显示期间状态栏面板内容替换为 `✎ ` 前缀的摘要，`brief_until` 窗口（默认 60s）到期后由 1s 定时线程恢复常规状态栏。不注册独立 `brief-line` 面板——避免输入框下方拆成两行。超长按 150 字截断。
 - FR-2.3.2 显示 60s 后自动清除（面板 `visible=false`）；新摘要到达即覆盖。
 - FR-2.3.3 生成失败（超时/错误）静默，仅日志，不显示面板。
 

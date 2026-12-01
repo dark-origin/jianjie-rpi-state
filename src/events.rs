@@ -81,6 +81,8 @@ pub struct EventContext {
     pub seq: AtomicU64,
     /// enhance 撤销缓存：Some 时下次 F2 恢复（FR-3.3.2）。
     pub undo_text: Mutex<Option<String>>,
+    /// brief 摘要显示截止时刻：未过期时状态栏面板显示摘要而非常规内容（FR-2.3.2）。
+    pub brief_until: Mutex<Option<Instant>>,
 }
 
 impl EventContext {
@@ -116,6 +118,7 @@ pub fn new_event_context(api: ActionApi) -> Arc<EventContext> {
         busy: std::sync::atomic::AtomicBool::new(false),
         seq: std::sync::atomic::AtomicU64::new(0),
         undo_text: Mutex::new(None),
+        brief_until: Mutex::new(None),
     })
 }
 
@@ -560,6 +563,7 @@ mod tests {
             busy: AtomicBool::new(false),
             seq: AtomicU64::new(0),
             undo_text: Mutex::new(None),
+            brief_until: Mutex::new(None),
         }
     }
 
