@@ -1,7 +1,7 @@
 //! 状态栏文本拼装：段注册表模型（对齐 OMP segments.ts 的段化设计）。
 //!
 //! - 居左显示，段间 `▶` 分隔，缺数据的段整体隐藏（FR-1.2.3）；
-//! - 段顺序由 `JJSTATE_SEGMENTS`（逗号分隔）配置，缺省 [`DEFAULT_SEGMENTS`]；
+//! - 段顺序由 JSON 配置 `status.segments`（逗号分隔）配置，缺省 [`DEFAULT_SEGMENTS`]；
 //! - `dedup` 模式隐藏与内置 footer 重复的 model/thinking/cost 段。
 
 use crate::events::StateStore;
@@ -113,7 +113,7 @@ pub fn format_clock() -> String {
 
 /// 状态段 id（对齐 OMP segments.ts 的段命名）。
 ///
-/// 顺序由 `JJSTATE_SEGMENTS` 配置（逗号分隔），缺省用 [`DEFAULT_SEGMENTS`]。
+/// 顺序由 JSON 配置 `status.segments` 配置（逗号分隔），缺省用 [`DEFAULT_SEGMENTS`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentId {
     /// git 分支与三态计数 `+N *N ?M`。
@@ -167,7 +167,7 @@ pub const DEFAULT_SEGMENTS: &[SegmentId] = &[
     SegmentId::Time,
 ];
 
-/// 解析 `JJSTATE_SEGMENTS`（逗号分隔段名，大小写不敏感，支持别名）。
+/// 解析 JSON 配置 `status.segments`（逗号分隔段名，大小写不敏感，支持别名）。
 ///
 /// 非法段名忽略；空值返回默认序列。
 pub fn parse_segments(spec: &str) -> Vec<SegmentId> {
@@ -325,7 +325,7 @@ fn render_segment(
 
 /// 拼装状态栏单行（居左段序列，FR-1.2.2）。
 ///
-/// 段顺序来自 `segments` 参数（调用方从 `JJSTATE_SEGMENTS` 解析，
+/// 段顺序来自 `segments` 参数（调用方从 JSON 配置 `status.segments` 解析，
 /// 缺省 [`DEFAULT_SEGMENTS`]）；`dedup` 为 true 时 model/thinking/cost 隐藏。
 pub fn compose_status_line(
     store: &StateStore,

@@ -4,8 +4,8 @@
 
 use jianjie_rpi_state::brief::{brief_prompt, clamp_brief};
 use jianjie_rpi_state::enhance::{enhance_prompt, is_enhance_key};
-use jianjie_rpi_state::git;
-use jianjie_rpi_state::render::compose_status_line;
+use jianjie_rpi_state::status::git;
+use jianjie_rpi_state::status::render::compose_status_line;
 
 // ---- FR-1 状态栏 ----
 
@@ -28,7 +28,7 @@ fn ac11_status_line_performance_fields() {
         &store,
         None,
         true,
-        jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+        jianjie_rpi_state::status::render::DEFAULT_SEGMENTS,
     );
     assert!(line.contains("⚡ 54.0 tok/s"));
     assert!(line.contains("◷ 2.4s"));
@@ -53,13 +53,13 @@ fn ac14_compose_never_panics_on_empty() {
         &store,
         None,
         false,
-        jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+        jianjie_rpi_state::status::render::DEFAULT_SEGMENTS,
     );
     let _ = compose_status_line(
         &store,
         None,
         true,
-        jianjie_rpi_state::render::DEFAULT_SEGMENTS,
+        jianjie_rpi_state::status::render::DEFAULT_SEGMENTS,
     );
 }
 

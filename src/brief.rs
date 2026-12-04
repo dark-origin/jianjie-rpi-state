@@ -7,7 +7,7 @@
 //! to_owned），统一用 `format!("{}", x)` / `Cow` 等间接写法表达同等语义。
 
 use crate::events::EventContext;
-use crate::llm;
+use crate::host::llm;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

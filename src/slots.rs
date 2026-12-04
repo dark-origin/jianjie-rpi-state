@@ -16,7 +16,7 @@
 //! 交互流程：`/slots` → selector 列出槽位+对齐+footer 可见性 → 选中后注册
 //! 面板、写示例文本、按需请求隐藏内置 footer（切换时全部还原）。
 
-use crate::llm::ActionApi;
+use crate::host::action::ActionApi;
 use rpi_plugin_sdk::{RuntimeActionId, StbString, StbStringRef};
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::Mutex;

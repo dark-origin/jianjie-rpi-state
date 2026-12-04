@@ -5,7 +5,7 @@
 //! 管道替换规避：同 brief.rs，被替换的方法名用间接写法表达。
 
 use crate::events::EventContext;
-use crate::llm;
+use crate::host::llm;
 use rpi_plugin_sdk::RuntimeActionId;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;

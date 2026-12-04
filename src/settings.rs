@@ -1,80 +1,134 @@
-//! 扩展运行上下文与配置。
+//! 扩展 JSON 配置文件读取。
 //!
-//! 持有注册期复制的宿主能力函数指针与运行配置；所有子模块经
-//! [`ExtensionContext`] 访问宿主，禁止直接保存 `&PluginApi` 引用
-//! （注册期借用约束，见 authoring 文档第「共享状态」节）。
+//! 配置文件路径（注册期确定，不存在时用内置默认值）：
+//! 1. 扩展 DLL 同目录的 `jianjie-rpi-state.json`；
+//! 2. `~/.rpi/agent/jianjie-rpi-state.json`。
+//!
+//! 文件示例：
+//! ```json
+//! {
+//!   "status": { "enabled": true, "segments": "git,context,tokenrate,time" },
+//!   "brief": { "enabled": true, "rounds": 3, "clearMs": 60000 },
+//!   "enhance": { "enabled": true, "rounds": 4, "key": "f2" },
+//!   "llm": { "timeoutSecs": 120 }
+//! }
+//! ```
 
+use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
-/// 各功能独立开关（NFR-8）。
+/// 各功能独立开关与参数（原 Settings，全部来自 JSON 配置）。
 #[derive(Debug, Clone)]
 pub struct Settings {
     /// 状态栏（FR-1）启用。
     pub status_enabled: bool,
+    /// 状态栏段顺序（逗号分隔段名；空 = 默认序列）。
+    pub segments: String,
     /// 任务摘要（FR-2）启用。
     pub brief_enabled: bool,
-    /// 提示词增强（FR-3）启用。
-    pub enhance_enabled: bool,
     /// brief 结合的历史轮数（FR-2.2.1，默认 3）。
     pub brief_rounds: usize,
+    /// 摘要自动清除毫秒数（FR-2.3.2，默认 60_000）。
+    pub brief_clear_ms: u64,
+    /// 提示词增强（FR-3）启用。
+    pub enhance_enabled: bool,
     /// enhance 结合的历史轮数（FR-3.2.2，默认 4）。
     pub enhance_rounds: usize,
+    /// enhance 触发键（默认 f2）。
+    pub enhance_key: String,
     /// 模型调用超时秒数（FR-2.2.1，默认 120）。
     pub llm_timeout_secs: u64,
-    /// 摘要面板自动清除毫秒数（FR-2.3.2，默认 60_000）。
-    pub brief_clear_ms: u64,
-    /// 去重模式：隐藏与内置 footer 重复的 token/成本/模型字段。
-    pub dedup_mode: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        let env_flag = |key: &str, default: bool| {
-            std::env::var(key)
-                .ok()
-                .map(|v| !matches!(v.to_lowercase().as_str(), "0" | "false" | "off" | "no"))
-                .unwrap_or(default)
-        };
-        let env_num = |key: &str, default: u64| {
-            std::env::var(key)
-                .ok()
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(default)
-        };
         Self {
-            status_enabled: env_flag("JJSTATE_STATUS", true),
-            brief_enabled: env_flag("JJSTATE_BRIEF", true),
-            enhance_enabled: env_flag("JJSTATE_ENHANCE", true),
-            brief_rounds: env_num("JJSTATE_BRIEF_ROUNDS", 3) as usize,
-            enhance_rounds: env_num("JJSTATE_ENHANCE_ROUNDS", 4) as usize,
-            llm_timeout_secs: env_num("JJSTATE_TIMEOUT", 120),
-            brief_clear_ms: env_num("JJSTATE_BRIEF_CLEAR_MS", 60_000),
-            dedup_mode: env_flag("JJSTATE_DEDUP", true),
+            status_enabled: true,
+            segments: String::new(),
+            brief_enabled: true,
+            brief_rounds: 3,
+            brief_clear_ms: 60_000,
+            enhance_enabled: true,
+            enhance_rounds: 4,
+            enhance_key: "f2".into(),
+            llm_timeout_secs: 120,
         }
     }
 }
 
-/// 注册上下文：设置 + 运行标志 + 共享面板文本。
-#[derive(Default)]
-pub struct ExtensionContext {
-    /// 不可变配置。
-    pub settings: Settings,
-    /// 运行标志。
-    /// 状态栏当前文本（render.rs 拼装，status.rs 写出）。
-    pub status_text: Mutex<String>,
-    /// 摘要面板当前文本（brief.rs 写出，空串即隐藏）。
-    pub brief_text: Mutex<String>,
-    /// 面板能力可用（UiComponent action 22 探测结果）。
-    pub panel_available: AtomicBool,
+impl Settings {
+    /// 从 JSON 值合并（缺字段保持默认）。
+    fn from_json(v: &serde_json::Value) -> Self {
+        let mut s = Self::default();
+        let bool_of = |obj: &serde_json::Map<String, serde_json::Value>, key: &str, d: bool| {
+            obj.get(key).and_then(|x| x.as_bool()).unwrap_or(d)
+        };
+        let num_of = |obj: &serde_json::Map<String, serde_json::Value>, key: &str, d: u64| {
+            obj.get(key).and_then(|x| x.as_u64()).unwrap_or(d)
+        };
+        let str_of = |obj: &serde_json::Map<String, serde_json::Value>, key: &str, d: &str| {
+            obj.get(key)
+                .and_then(|x| x.as_str())
+                .map(str::to_owned)
+                .unwrap_or_else(|| d.to_owned())
+        };
+        if let Some(st) = v.get("status").and_then(|x| x.as_object()) {
+            s.status_enabled = bool_of(st, "enabled", s.status_enabled);
+            s.segments = str_of(st, "segments", &s.segments);
+        }
+        if let Some(b) = v.get("brief").and_then(|x| x.as_object()) {
+            s.brief_enabled = bool_of(b, "enabled", s.brief_enabled);
+            s.brief_rounds = num_of(b, "rounds", s.brief_rounds as u64) as usize;
+            s.brief_clear_ms = num_of(b, "clearMs", s.brief_clear_ms);
+        }
+        if let Some(e) = v.get("enhance").and_then(|x| x.as_object()) {
+            s.enhance_enabled = bool_of(e, "enabled", s.enhance_enabled);
+            s.enhance_rounds = num_of(e, "rounds", s.enhance_rounds as u64) as usize;
+            s.enhance_key = str_of(e, "key", &s.enhance_key);
+        }
+        if let Some(l) = v.get("llm").and_then(|x| x.as_object()) {
+            s.llm_timeout_secs = num_of(l, "timeoutSecs", s.llm_timeout_secs);
+        }
+        s
+    }
 }
 
-#[cfg(test)]
-impl ExtensionContext {
-    /// 测试专用：不触宿主直接构造上下文。
-    pub fn init_for_test() -> Self {
-        Self::default()
+/// 候选配置文件路径（按优先级）。
+fn candidate_paths() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    // 1. 扩展 DLL 同目录（注册期 cwd 不可靠，用 exe/宿主目录兜底不现实；
+    //    改用显式环境感知：宿主进程目录通常即扩展加载来源）。
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            paths.push(dir.join("jianjie-rpi-state.json"));
+        }
     }
+    // 2. 用户 agent 目录。
+    if let Some(home) = home_dir() {
+        paths.push(home.join(".rpi").join("agent").join("jianjie-rpi-state.json"));
+    }
+    paths
+}
+
+/// home 目录（Windows USERPROFILE / Unix HOME）。
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .or_else(|| std::env::var_os("HOME"))
+        .map(PathBuf::from)
+}
+
+/// 加载配置：首个存在的候选文件；不存在/解析失败用默认值。
+pub fn load() -> Settings {
+    for path in candidate_paths() {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            match serde_json::from_str::<serde_json::Value>(&text) {
+                Ok(v) => return Settings::from_json(&v),
+                Err(_) => continue, // 坏文件跳过，尝试下一个候选。
+            }
+        }
+    }
+    Settings::default()
 }
 
 #[cfg(test)]
@@ -82,20 +136,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn defaults_when_no_env() {
-        // CI 环境无 JJSTATE_* 变量时应取内置默认值。
-        let s = Settings::default();
+    fn json_merge_fills_defaults() {
+        let v = serde_json::json!({
+            "brief": {"enabled": false, "rounds": 5},
+            "enhance": {"key": "f3"}
+        });
+        let s = Settings::from_json(&v);
+        assert!(!s.brief_enabled);
+        assert_eq!(s.brief_rounds, 5);
+        assert_eq!(s.enhance_key, "f3");
+        // 未提及字段保持默认。
         assert!(s.status_enabled);
-        assert_eq!(s.brief_rounds, 3);
-        assert_eq!(s.enhance_rounds, 4);
         assert_eq!(s.llm_timeout_secs, 120);
-        assert!(s.dedup_mode);
     }
 
     #[test]
-    fn env_flag_parses() {
-        // env_flag 逻辑已内联在 default；此处验证解析规则本身。
-        assert!(matches!("0", "0" | "false" | "off" | "no"));
-        assert!(matches!("false", "0" | "false" | "off" | "no"));
+    fn empty_object_is_all_defaults() {
+        let s = Settings::from_json(&serde_json::json!({}));
+        let d = Settings::default();
+        assert!(s.status_enabled == d.status_enabled);
+        assert_eq!(s.segments, d.segments);
+        assert!(s.brief_enabled == d.brief_enabled);
+        assert_eq!(s.brief_rounds, d.brief_rounds);
+        assert_eq!(s.brief_clear_ms, d.brief_clear_ms);
+        assert!(s.enhance_enabled == d.enhance_enabled);
+        assert_eq!(s.enhance_rounds, d.enhance_rounds);
+        assert_eq!(s.enhance_key, d.enhance_key);
+        assert_eq!(s.llm_timeout_secs, d.llm_timeout_secs);
+    }
+}
+
+/// 注册上下文：设置（JSON 配置）+ 运行标志 + 共享状态文本。
+pub struct ExtensionContext {
+    /// 不可变配置。
+    pub settings: Settings,
+    /// 状态栏当前文本。
+    pub status_text: Mutex<String>,
+    /// 摘要当前文本（brief.rs 写出，brief_until 过期后定时线程恢复）。
+    pub brief_text: Mutex<String>,
+    /// 面板能力可用（遗留标志，恒 false：SetStatus 通道）。
+    pub panel_available: AtomicBool,
+}
+
+impl Default for ExtensionContext {
+    fn default() -> Self {
+        Self {
+            settings: load(),
+            status_text: Mutex::new(String::new()),
+            brief_text: Mutex::new(String::new()),
+            panel_available: AtomicBool::new(false),
+        }
     }
 }

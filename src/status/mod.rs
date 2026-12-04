@@ -4,10 +4,12 @@
 //! key/value 追加在统计行末尾，dim 样式），与内置 footer 数据共存单行。
 //! git 采集经 [`GitCache`] 节流。
 
-use crate::git::GitCache;
-use crate::render;
 use rpi_plugin_sdk::RuntimeActionId;
 use std::time::Instant;
+
+pub mod git;
+use git::GitCache;
+pub mod render;
 
 /// SetStatus key（状态栏唯一输出通道）。
 pub const STATUS_KEY: &str = "jianjie-rpi-state";
@@ -34,7 +36,7 @@ fn set_status_probe(api: &rpi_plugin_sdk::PluginApi, args: &str) -> (i32, String
 /// 把文本写到 SetStatus（状态栏唯一输出通道）。
 ///
 /// `panel` 参数保留以兼容既有调用点，实际忽略（PANEL_OK 恒 false）。
-pub fn write_text(api: &crate::llm::ActionApi, _panel: bool, text: &str) -> Result<(), i32> {
+pub fn write_text(api: &crate::host::action::ActionApi, _panel: bool, text: &str) -> Result<(), i32> {
     let payload = format!(
         "{{\"key\":\"{}\",\"value\":{}}}",
         STATUS_KEY,
@@ -73,12 +75,12 @@ pub fn compose(ctx: &crate::events::EventContext) -> String {
         // 用独立缓存：构造一次全局缓存（T5.2 迁入 EventContext）。
         crate::status::global_git_cache().get(&s.cwd)
     };
-    // 段顺序：JJSTATE_SEGMENTS（逗号分隔），空/非法时用默认序列。
-    let segments = render::parse_segments(&std::env::var("JJSTATE_SEGMENTS").unwrap_or_default());
+    // 段顺序：JSON 配置 segments 字段，空/非法时用默认序列。
+    let segments = render::parse_segments(&ctx.settings.settings.segments);
     render::compose_status_line(
         &s,
         git_info.as_ref(),
-        ctx.settings.settings.dedup_mode,
+        false, // dedup 已随内置 footer 数据段合并废弃
         &segments,
     )
 }
