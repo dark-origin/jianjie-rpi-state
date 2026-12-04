@@ -16,35 +16,27 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// 摘要最大字符数（FR-2.2.3 ≤150 字）。
-pub const BRIEF_MAX_CHARS: usize = 150;
-
-/// brief 提示词模板（brief.prompt 语义，FR-2.2.3）。
+/// 使用内置默认模板生成摘要提示词（供默认行为与测试使用）。
 pub fn brief_prompt(history: &str, prompt: &str) -> String {
-    format!(
-        "Role: 需求澄清助手\n\n\
-         输入：<历史>（此前数轮对话）与 <本次输入>（用户最新一次输入）。\n\
-         任务：把最新输入改写成一段清晰、完整的需求描述，用于提醒用户刚才提出的是什么需求。\n\n\
-         Constraints:\n\
-         - 以最新输入为核心，补充历史中的相关背景与既有约束。\n\
-         - 补全模糊指代，明确目标与范围。\n\
-         - 不解答需求，不给出方案或步骤。\n\
-         - 不寒暄，不复述提示词，不使用标题、列表或代码块。\n\
-         - 信息缺失时写【待补充】，不编造。\n\
-         - 只输出一段纯文本，不超过 {BRIEF_MAX_CHARS} 字，使用用户视角的陈述句。\n\n\
-         <历史>\n{history}\n</历史>\n\n\
-         <本次输入>\n{prompt}\n</本次输入>"
-    )
+    render_brief_prompt(crate::settings::DEFAULT_BRIEF_PROMPT, history, prompt)
 }
 
-/// 截断摘要到 150 字（FR-2.3.1）。
-pub fn clamp_brief(text: &str) -> String {
+/// 展开 JSON 配置中的摘要提示词占位符。
+pub fn render_brief_prompt(template: &str, history: &str, prompt: &str) -> String {
+    template
+        .replace("{{history}}", history)
+        .replace("{{prompt}}", prompt)
+}
+
+/// 按配置字符数截断摘要（FR-2.3.1）。
+pub fn clamp_brief(text: &str, max_chars: usize) -> String {
     let trimmed = text.trim();
     let chars: Vec<char> = trimmed.chars().collect();
-    if chars.len() <= BRIEF_MAX_CHARS {
+    let max_chars = max_chars.max(1);
+    if chars.len() <= max_chars {
         trimmed.to_string()
     } else {
-        let clipped: String = chars[..BRIEF_MAX_CHARS].iter().collect();
+        let clipped: String = chars[..max_chars].iter().collect();
         let cut = clipped.trim_end();
         cut.to_string()
     }
@@ -84,16 +76,18 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
     let provider = ctx.settings.settings.brief_provider.clone();
     let model = ctx.settings.settings.brief_model.clone();
     let timeout_secs = ctx.settings.settings.brief_timeout_secs;
+    let max_tokens = ctx.settings.settings.brief_max_tokens;
+    let prompt_template = ctx.settings.settings.brief_prompt.clone();
     let ctx_for_worker = Arc::clone(&ctx);
     std::thread::spawn(move || {
-        let full_prompt = brief_prompt(&history_block, &prompt);
-        let result = http::summarize(&provider, &model, timeout_secs, &full_prompt);
+        let full_prompt = render_brief_prompt(&prompt_template, &history_block, &prompt);
+        let result = http::summarize(&provider, &model, timeout_secs, max_tokens, &full_prompt);
         if ctx_for_worker.seq.load(Ordering::SeqCst) != seq {
             return; // 新提交已开始，旧结果不再显示。
         }
         match result {
             Ok(text) => {
-                let clamped = clamp_brief(&text);
+                let clamped = clamp_brief(&text, ctx_for_worker.settings.settings.brief_max_chars);
                 if !clamped.is_empty() {
                     if let Err(error) = panel::show(&ctx_for_worker.api, &format!("✎ {clamped}"))
                     {
@@ -166,18 +160,28 @@ mod tests {
         assert!(p.contains("需求澄清助手"));
         assert!(p.contains("历史A"));
         assert!(p.contains("需求B"));
-        assert!(p.contains("150"));
+        assert!(!p.contains("{{max_chars}}"));
+    }
+
+    #[test]
+    fn configured_prompt_expands_history_and_prompt_only() {
+        let prompt = render_brief_prompt(
+            "max={{max_chars}} history={{history}} input={{prompt}}",
+            "H",
+            "P",
+        );
+        assert_eq!(prompt, "max={{max_chars}} history=H input=P");
     }
 
     #[test]
     fn clamp_short_untouched() {
-        assert_eq!(clamp_brief("  短摘要  "), "短摘要");
+        assert_eq!(clamp_brief("  短摘要  ", 150), "短摘要");
     }
 
     #[test]
-    fn clamp_long_cut_at_150() {
+    fn clamp_uses_configured_limit() {
         let long = "字".repeat(200);
-        let out = clamp_brief(&long);
-        assert_eq!(out.chars().count(), 150);
+        let out = clamp_brief(&long, 42);
+        assert_eq!(out.chars().count(), 42);
     }
 }

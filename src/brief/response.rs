@@ -27,7 +27,16 @@ fn openai_completions(body: &Value) -> Result<String, String> {
         }
     }
     if choice.get("finish_reason").and_then(Value::as_str) == Some("length") {
-        return Err("模型输出达到 token 上限，未生成摘要正文；已提高摘要输出预算，请重试".into());
+        let used = body
+            .get("usage")
+            .and_then(|usage| usage.get("completion_tokens"))
+            .and_then(Value::as_u64);
+        return Err(match used {
+            Some(tokens) => format!(
+                "模型输出达到 token 上限（已用 {tokens}）；可在 RPI settings.json 的 jianjieRpiState.brief.maxTokens 调高预算"
+            ),
+            None => "模型输出达到 token 上限；可在 RPI settings.json 的 jianjieRpiState.brief.maxTokens 调高预算".into(),
+        });
     }
     if message
         .get("reasoning_content")
@@ -58,6 +67,7 @@ mod tests {
         });
         let error = parse("openai-completions", &body).unwrap_err();
         assert!(error.contains("token 上限"));
+        assert!(error.contains("brief.maxTokens"));
         assert!(!error.contains("secret reasoning"));
     }
 

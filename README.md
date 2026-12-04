@@ -46,25 +46,33 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 ## 配置
 
-扩展配置文件：`~/.rpi/agent/jianjie-rpi-state.json`（缺省字段使用内置默认值）。
+所有扩展配置统一写在 RPI 的 `settings.json`，放入 `jianjieRpiState` 命名空间。全局文件为 `~/.rpi/agent/settings.json`；项目级 `.rpi/settings.json` 可覆盖全局同名项。以下为完整默认值：
 
 ```json
 {
-  "status": { "enabled": true, "segments": "git,context,tokenrate,time" },
-  "brief": {
-    "enabled": true,
-    "provider": "magpie",
-    "model": "group/free",
-    "rounds": 3,
-    "timeoutSecs": 30,
-    "clearMs": 60000
-  },
-  "enhance": { "enabled": true, "rounds": 4, "key": "f2" },
-  "llm": { "timeoutSecs": 120 }
+  "jianjieRpiState": {
+    "status": {
+      "enabled": true,
+      "segments": "git,context,cachehit,tokenrate,ttft,latency,rounds,requests,tools,turntokens,tpm,totaltokens,cost,timespent,time"
+    },
+    "brief": {
+      "enabled": true,
+      "provider": "magpie",
+      "model": "group/free",
+      "rounds": 3,
+      "timeoutSecs": 30,
+      "maxTokens": 8192,
+      "maxChars": 150,
+      "clearMs": 60000,
+      "prompt": "Role: 需求澄清助手\n\n输入：<历史>（此前数轮对话）与 <本次输入>（用户最新一次输入）。\n任务：把最新输入改写成一段清晰、完整的需求描述，用于提醒用户刚才提出的是什么需求。\n\nConstraints:\n- 以最新输入为核心，补充历史中的相关背景与既有约束。\n- 补全模糊指代，明确目标与范围。\n- 不解答需求，不给出方案或步骤。\n- 不寒暄，不复述提示词，不使用标题、列表或代码块。\n- 信息缺失时写【待补充】，不编造。\n- 只输出一段简洁的纯文本摘要，使用用户视角的陈述句。\n\n<历史>\n{{history}}\n</历史>\n\n<本次输入>\n{{prompt}}\n</本次输入>"
+    },
+    "enhance": { "enabled": true, "rounds": 4, "key": "f2" },
+    "llm": { "timeoutSecs": 120 }
+  }
 }
 ```
 
-摘要 endpoint/API key/API style 从 `~/.rpi/agent/models.json` 中对应 provider 配置读取，不复制到扩展配置，也不会写入日志。请求构造与响应解析按 `api` style 分层适配；当前支持 `openai-completions`，后续可为其他接口增加独立 adapter。
+摘要 endpoint/API key/API style 从 `~/.rpi/agent/models.json` 中对应 provider 配置读取，不复制到扩展设置，也不会写入日志。请求构造与响应解析按 `api` style 分层适配；当前支持 `openai-completions`，后续可为其他接口增加独立 adapter。
 
 ## 安装
 

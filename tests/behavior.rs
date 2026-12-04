@@ -68,7 +68,7 @@ fn ac14_compose_never_panics_on_empty() {
 #[test]
 fn ac22_brief_clamped() {
     let long = "字".repeat(300);
-    assert!(clamp_brief(&long).chars().count() <= 150);
+    assert!(clamp_brief(&long, 150).chars().count() <= 150);
 }
 
 #[test]

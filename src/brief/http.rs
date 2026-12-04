@@ -62,10 +62,11 @@ pub fn summarize(
     provider: &str,
     model: &str,
     timeout_secs: u64,
+    max_tokens: u64,
     prompt: &str,
 ) -> Result<String, String> {
     let config = load_model_config(provider, model)?;
-    let (endpoint, request_body) = build_request(&config, model, prompt)?;
+    let (endpoint, request_body) = build_request(&config, model, max_tokens, prompt)?;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(timeout_secs.clamp(5, 180)))
         .build()
@@ -91,6 +92,7 @@ pub fn summarize(
 fn build_request(
     config: &ModelApiConfig,
     model: &str,
+    max_tokens: u64,
     prompt: &str,
 ) -> Result<(String, Value), String> {
     match config.api_style.as_str() {
@@ -101,7 +103,7 @@ fn build_request(
                 "messages": [{"role": "user", "content": prompt}],
                 "stream": false,
                 "temperature": 0.2,
-                "max_tokens": 1024
+                "max_tokens": max_tokens.clamp(256, 32_768)
             }),
         )),
         other => Err(format!("摘要请求适配器暂不支持 api style `{other}`")),
@@ -171,10 +173,11 @@ mod tests {
             api_key: "not-used-by-builder".into(),
             api_style: "openai-completions".into(),
         };
-        let (url, body) = build_request(&config, "group/free", "summarize this").unwrap();
+        let (url, body) = build_request(&config, "group/free", 8192, "summarize this").unwrap();
         assert_eq!(url, "http://127.0.0.1:3425/v1/chat/completions");
         assert_eq!(body["model"], "group/free");
         assert_eq!(body["messages"][0]["content"], "summarize this");
+        assert_eq!(body["max_tokens"], 8192);
     }
 
     #[test]
@@ -184,7 +187,7 @@ mod tests {
             api_key: "unused".into(),
             api_style: "unknown-style".into(),
         };
-        assert!(build_request(&config, "m", "p")
+        assert!(build_request(&config, "m", 8192, "p")
             .unwrap_err()
             .contains("unknown-style"));
     }
