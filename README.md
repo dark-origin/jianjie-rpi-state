@@ -60,7 +60,7 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 }
 ```
 
-摘要 endpoint/API key 从 `~/.rpi/agent/models.json` 中对应 provider 配置读取，不复制到扩展配置，也不会写入日志。
+摘要 endpoint/API key/API style 从 `~/.rpi/agent/models.json` 中对应 provider 配置读取，不复制到扩展配置，也不会写入日志。请求构造与响应解析按 `api` style 分层适配；当前支持 `openai-completions`，后续可为其他接口增加独立 adapter。
 
 ## 安装
 

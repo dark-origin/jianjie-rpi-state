@@ -10,6 +10,8 @@ use crate::events::EventContext;
 mod http;
 #[path = "brief/panel.rs"]
 mod panel;
+#[path = "brief/response.rs"]
+mod response;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};

@@ -5,8 +5,17 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-/// 加载指定 provider/model 的 endpoint 与 API key（绝不打印敏感值）。
-fn load_model_config(provider_id: &str, model_id: &str) -> Result<(String, String), String> {
+use super::response;
+
+#[derive(Debug)]
+struct ModelApiConfig {
+    base_url: String,
+    api_key: String,
+    api_style: String,
+}
+
+/// 加载指定 provider/model 的 endpoint、api style 与 API key（绝不打印敏感值）。
+fn load_model_config(provider_id: &str, model_id: &str) -> Result<ModelApiConfig, String> {
     let path = models_path()?;
     let text = std::fs::read_to_string(&path)
         .map_err(|error| format!("无法读取 RPI models.json（{}）：{error}", path.display()))?;
@@ -36,10 +45,16 @@ fn load_model_config(provider_id: &str, model_id: &str) -> Result<(String, Strin
     {
         return Err(format!("provider `{provider_id}` 未配置模型 `{model_id}`"));
     }
-    Ok((
-        base_url.trim_end_matches('/').to_owned(),
-        api_key.to_owned(),
-    ))
+    let api_style = provider
+        .get("api")
+        .and_then(Value::as_str)
+        .filter(|style| !style.is_empty())
+        .ok_or_else(|| format!("provider `{provider_id}` 未配置 api style"))?;
+    Ok(ModelApiConfig {
+        base_url: base_url.trim_end_matches('/').to_owned(),
+        api_key: api_key.to_owned(),
+        api_style: api_style.to_owned(),
+    })
 }
 
 /// 向 OpenAI-compatible Chat Completions API 请求摘要。
@@ -49,22 +64,16 @@ pub fn summarize(
     timeout_secs: u64,
     prompt: &str,
 ) -> Result<String, String> {
-    let (base_url, api_key) = load_model_config(provider, model)?;
-    let endpoint = format!("{base_url}/chat/completions");
+    let config = load_model_config(provider, model)?;
+    let (endpoint, request_body) = build_request(&config, model, prompt)?;
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(timeout_secs.clamp(5, 180)))
         .build()
         .map_err(|error| format!("创建摘要 HTTP client 失败：{error}"))?;
     let response = client
         .post(endpoint)
-        .bearer_auth(api_key)
-        .json(&serde_json::json!({
-            "model": model,
-            "messages": [{"role": "user", "content": prompt}],
-            "stream": false,
-            "temperature": 0.2,
-            "max_tokens": 220
-        }))
+        .bearer_auth(&config.api_key)
+        .json(&request_body)
         .send()
         .map_err(|error| format!("摘要 HTTP 请求失败：{error}"))?;
     let status = response.status();
@@ -75,16 +84,28 @@ pub fn summarize(
     let body: Value = response
         .json()
         .map_err(|error| format!("摘要响应 JSON 无效：{error}"))?;
-    body.get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("message"))
-        .and_then(|message| message.get("content"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| "摘要响应缺少 choices[0].message.content".into())
+    response::parse(&config.api_style, &body)
+}
+
+/// 根据 provider API style 构造 endpoint 与请求 JSON。
+fn build_request(
+    config: &ModelApiConfig,
+    model: &str,
+    prompt: &str,
+) -> Result<(String, Value), String> {
+    match config.api_style.as_str() {
+        "openai-completions" => Ok((
+            format!("{}/chat/completions", config.base_url),
+            serde_json::json!({
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "stream": false,
+                "temperature": 0.2,
+                "max_tokens": 1024
+            }),
+        )),
+        other => Err(format!("摘要请求适配器暂不支持 api style `{other}`")),
+    }
 }
 
 /// 按 RPI agent dir 规则确定 models.json 路径。
@@ -144,11 +165,27 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_appends_chat_completions() {
-        let base = "http://127.0.0.1:3425/v1";
-        assert_eq!(
-            format!("{}/chat/completions", base.trim_end_matches('/')),
-            "http://127.0.0.1:3425/v1/chat/completions"
-        );
+    fn openai_completions_adapter_builds_expected_request() {
+        let config = ModelApiConfig {
+            base_url: "http://127.0.0.1:3425/v1".into(),
+            api_key: "not-used-by-builder".into(),
+            api_style: "openai-completions".into(),
+        };
+        let (url, body) = build_request(&config, "group/free", "summarize this").unwrap();
+        assert_eq!(url, "http://127.0.0.1:3425/v1/chat/completions");
+        assert_eq!(body["model"], "group/free");
+        assert_eq!(body["messages"][0]["content"], "summarize this");
+    }
+
+    #[test]
+    fn unsupported_request_api_style_is_explicit() {
+        let config = ModelApiConfig {
+            base_url: "http://localhost".into(),
+            api_key: "unused".into(),
+            api_style: "unknown-style".into(),
+        };
+        assert!(build_request(&config, "m", "p")
+            .unwrap_err()
+            .contains("unknown-style"));
     }
 }
