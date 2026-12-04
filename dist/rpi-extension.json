@@ -1,27 +1,18 @@
 {
-  "name": "jianjie-rpi-state",
-  "description": "omp 风格会话状态栏：输入框上方居左单行显示模型、git 三态、上下文占用、cache 命中率、实时 token 速度、回合/请求/工具计数等 20 个可配置段；消息提交后自动生成 150 字需求摘要；F2 一键 AI 增强提示词。",
-  "descriptionEn": "omp-style session status line: a left-aligned single row above the editor with 20 configurable segments covering model, git tri-state counts, context usage, cache hit rate, live token throughput, turn/request/tool counters; auto-generates a 150-char task brief after each message; F2 one-key AI prompt enhancement.",
-  "version": "0.1.0",
-  "type": "extension",
-  "license": "MIT",
   "schema_version": 1,
+  "name": "jianjie-rpi-state",
+  "version": "0.1.0",
+  "repository": "https://github.com/dark-origin/jianjie-rpi-state",
   "tag": "jianjie-rpi-state-v0.1.0",
-  "source_commit": "c22907e332cd6f8582434946502627509a793a93",
-  "sdk": {
-    "version": "0.31.0",
-    "plugin_abi": 4
-  },
+  "source_commit": "d4210fcfcebf1e387786ba6cacdd55abcaec881b",
+  "sdk": { "version": "0.36.1", "plugin_abi": 4 },
   "targets": {
     "x86_64-pc-windows-msvc": {
-      "url": "https://github.com/jianjie/rpi-extension/releases/download/jianjie-rpi-state-v0.1.0/jianjie-rpi-state-0.1.0-x86_64-pc-windows-msvc.zip",
+      "url": "https://github.com/dark-origin/jianjie-rpi-state/releases/download/jianjie-rpi-state-v0.1.0/jianjie-rpi-state-0.1.0-x86_64-pc-windows-msvc.zip",
       "format": "zip",
-      "size": 241470,
-      "sha256": "f437fcbe677d52d480e24cfdf7e0c9825d283bf323a7e0ad9ee49f2ba45943d8",
-      "library": {
-        "path": "jianjie_rpi_state.dll",
-        "sha256": "af2c43eb298395c7955d0f31d1ae4a6cac1c8c3dd9839ebe08a684b4aacf7143"
-      }
+      "size": 262250,
+      "sha256": "2a31351c5eed2a300226d4b6653a4fcdc5ecec332700973587a14199130cf71b",
+      "library": { "path": "jianjie_rpi_state.dll", "sha256": "d019c1c6fcec8fc525d3a0a20f4442a11ace6802790b9b087dad69e321213527" }
     }
   }
 }
