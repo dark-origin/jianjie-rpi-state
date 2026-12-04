@@ -1,23 +1,12 @@
-//! 历史缓存（T3.1，FR-2.2.2）：滚动保留最近 N 轮 assistant 文本。
-//!
-//! 截断规则（对齐 OMP prompt-assist）：单条 1500 字符；历史总块
-//! 8000 字符，超出时保头 60% + 尾 40%，中间标注省略量。
+//! 历史缓存：保留最近 user/assistant 对话轮次，供 brief/enhance 构造上下文。
 
 use std::sync::Mutex;
 
-/// 单条消息最大字符数。
 const MAX_MESSAGE_CHARS: usize = 1500;
-/// 历史总块最大字符数。
 const MAX_HISTORY_CHARS: usize = 8000;
+const MAX_ROUNDS: usize = 20;
 
-/// 会话历史缓存（每次注册独立实例，NFR-6）。
-#[derive(Default)]
-pub struct History {
-    /// 最近轮次的 assistant 文本（旧→新）。
-    inner: Mutex<Vec<String>>,
-}
-
-/// 单条截断：超 1500 字符保头 70% 尾 30%（标注省略）。
+/// 单条截断：超限时保留开头和结尾，并标注省略字符数。
 pub fn truncate_message(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     if chars.len() <= MAX_MESSAGE_CHARS {
@@ -34,7 +23,7 @@ pub fn truncate_message(text: &str) -> String {
     )
 }
 
-/// 总块截断：超 8000 字符保头 60% 尾 40%（FR-2.2.2）。
+/// 总块截断：超限时保留开头和结尾。
 pub fn truncate_block(block: &str) -> String {
     let chars: Vec<char> = block.chars().collect();
     if chars.len() <= MAX_HISTORY_CHARS {
@@ -51,41 +40,98 @@ pub fn truncate_block(block: &str) -> String {
     )
 }
 
+#[derive(Default)]
+struct ConversationRound {
+    user: Option<String>,
+    assistant: Option<String>,
+}
+
+/// 有界对话历史（每次扩展注册独立实例）。
+#[derive(Default)]
+pub struct History {
+    rounds: Mutex<Vec<ConversationRound>>,
+}
+
 impl History {
-    /// 追加一轮 assistant 文本（自动单条截断）。
-    pub fn push(&self, text: &str) {
-        let Ok(mut v) = self.inner.lock() else {
+    /// 保存新提交的 user 输入；连续 user 输入会开始独立轮次。
+    pub fn push_user(&self, text: &str) {
+        let text = truncate_message(text.trim());
+        if text.is_empty() {
+            return;
+        }
+        let Ok(mut rounds) = self.rounds.lock() else {
             return;
         };
-        let trimmed = truncate_message(text);
-        if !trimmed.is_empty() {
-            v.push(trimmed);
-        }
-        // 只保留最近 20 轮，防止长会话内存增长。
-        if v.len() > 20 {
-            let drop = v.len() - 20;
-            v.drain(..drop);
-        }
+        rounds.push(ConversationRound {
+            user: Some(text),
+            assistant: None,
+        });
+        trim_rounds(&mut rounds);
     }
 
-    /// 取最近 `rounds` 轮拼块（旧→新，空行分隔，总量截断）。
+    /// 将 assistant 回复配对到最近一个尚无 assistant 回复的 user 轮次。
+    pub fn push_assistant(&self, text: &str) {
+        let text = truncate_message(text.trim());
+        if text.is_empty() {
+            return;
+        }
+        let Ok(mut rounds) = self.rounds.lock() else {
+            return;
+        };
+        if let Some(round) = rounds
+            .iter_mut()
+            .rev()
+            .find(|round| round.assistant.is_none())
+        {
+            round.assistant = Some(text);
+        } else if rounds.last().and_then(|round| round.assistant.as_deref()) != Some(text.as_str())
+        {
+            // 同一回复可能同时由 MessageEnd 和 AfterProviderResponse 广播。
+            rounds.push(ConversationRound {
+                user: None,
+                assistant: Some(text),
+            });
+        }
+        trim_rounds(&mut rounds);
+    }
+
+    /// 兼容现有调用：assistant 文本作为未配对回复保存。
+    pub fn push(&self, text: &str) {
+        self.push_assistant(text);
+    }
+
+    /// 取最近 N 个对话轮次，按 user/assistant 顺序输出并限制总长。
     pub fn block(&self, rounds: usize) -> String {
-        let Ok(v) = self.inner.lock() else {
+        let Ok(rounds_data) = self.rounds.lock() else {
             return String::new();
         };
-        let start = v.len().saturating_sub(rounds);
-        let joined = v[start..].join("\n\n");
-        truncate_block(&joined)
+        let start = rounds_data.len().saturating_sub(rounds);
+        let mut messages = Vec::new();
+        for round in &rounds_data[start..] {
+            if let Some(user) = &round.user {
+                messages.push(format!("用户：{user}"));
+            }
+            if let Some(assistant) = &round.assistant {
+                messages.push(format!("助手：{assistant}"));
+            }
+        }
+        truncate_block(&messages.join("\n\n"))
     }
 
-    /// 当前缓存轮数。
+    /// 当前保留的轮次数。
     pub fn len(&self) -> usize {
-        self.inner.lock().map(|v| v.len()).unwrap_or(0)
+        self.rounds.lock().map(|rounds| rounds.len()).unwrap_or(0)
     }
 
-    #[allow(dead_code)] // 测试与未来调用点共用
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+fn trim_rounds(rounds: &mut Vec<ConversationRound>) {
+    if rounds.len() > MAX_ROUNDS {
+        let drop = rounds.len() - MAX_ROUNDS;
+        rounds.drain(..drop);
     }
 }
 
@@ -94,46 +140,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn short_message_untouched() {
-        assert_eq!(truncate_message("hi"), "hi");
+    fn truncation_keeps_marker_and_tail() {
+        let text = "a".repeat(3000);
+        let result = truncate_message(&text);
+        assert!(result.chars().count() < 1700 && result.chars().count() > 1400);
+        assert!(result.contains("省略"));
     }
 
     #[test]
-    fn long_message_truncated_with_marker() {
-        let long = "a".repeat(3000);
-        let out = truncate_message(&long);
-        let n: usize = out.chars().count();
-        assert!(n < 1700 && n > 1400);
-        assert!(out.contains("省略"));
+    fn block_pairs_recent_user_and_assistant_messages() {
+        let history = History::default();
+        history.push_user("需求一");
+        history.push_assistant("回复一");
+        history.push_user("需求二");
+        history.push_assistant("回复二");
+        assert_eq!(history.block(1), "用户：需求二\n\n助手：回复二");
     }
 
     #[test]
-    fn block_truncation_keeps_head_and_tail() {
-        let h = History::default();
-        // 每轮约 1400 字符（单条截断后），20 轮总量超出 8000 触发块截断。
-        for i in 0..20 {
-            h.push(&format!("第{}轮 {}", i, "x".repeat(1390)));
+    fn assistant_messages_pair_with_latest_unanswered_user() {
+        let history = History::default();
+        history.push_user("先问");
+        history.push_user("后问");
+        history.push_assistant("回答");
+        assert_eq!(history.block(2), "用户：先问\n\n用户：后问\n\n助手：回答");
+    }
+
+    #[test]
+    fn long_conversation_is_bounded() {
+        let history = History::default();
+        for index in 0..25 {
+            history.push_user(&format!("user-{index}"));
+            history.push_assistant(&format!("assistant-{index}"));
         }
-        let block = h.block(20);
-        assert!(block.chars().count() <= 8100);
-        assert!(block.contains("省略"));
-        // 尾部应含最新一轮。
-        assert!(block.contains("第19轮"));
+        assert_eq!(history.len(), MAX_ROUNDS);
+        assert!(history.block(MAX_ROUNDS).contains("user-24"));
+        assert!(!history.block(MAX_ROUNDS).contains("user-0"));
     }
 
     #[test]
-    fn rounds_window() {
-        let h = History::default();
-        for i in 0..5 {
-            h.push(&format!("r{i}"));
-        }
-        assert_eq!(h.block(3), "r2\n\nr3\n\nr4");
+    fn duplicate_adjacent_assistant_event_is_ignored() {
+        let history = History::default();
+        history.push_assistant("same reply");
+        history.push_assistant("same reply");
+        assert_eq!(history.len(), 1);
     }
 
     #[test]
-    fn empty_text_skipped() {
-        let h = History::default();
-        h.push("");
-        assert!(h.is_empty());
+    fn empty_messages_are_ignored() {
+        let history = History::default();
+        history.push_user(" \n ");
+        history.push_assistant("");
+        assert!(history.is_empty());
     }
 }

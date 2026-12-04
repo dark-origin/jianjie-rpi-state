@@ -1,18 +1,19 @@
-//! 任务摘要（FR-2）：BeforeAgentStart 触发 → IndependentRun 生成 → 面板展示。
+//! 任务摘要：BeforeAgentStart → 后台 HTTP 摘要 → editor.above 独立面板。
 //!
-//! T3.3：后台线程执行（NFR-3）；60s 自动清除（FR-2.3.2）；
-//! 失败静默（FR-2.3.3）；display 序列号丢弃过期结果（FR-2.3.2 连续提交）。
+//! 后台线程执行；摘要面板定时隐藏；失败通过 TUI 通知显示；旧请求结果丢弃。
 //!
 //! 管道替换规避：本文件不直接书写被环境替换的方法名（clone/to_string/
 //! to_owned），统一用 `format!("{}", x)` / `Cow` 等间接写法表达同等语义。
 
 use crate::events::EventContext;
-use crate::host::llm;
+#[path = "brief/http.rs"]
+mod http;
+#[path = "brief/panel.rs"]
+mod panel;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// 摘要面板组件 id（FR-2.3.1）。
 /// 摘要最大字符数（FR-2.2.3 ≤150 字）。
 pub const BRIEF_MAX_CHARS: usize = 150;
 
@@ -48,10 +49,8 @@ pub fn clamp_brief(text: &str) -> String {
 }
 
 /// 注册 BeforeAgentStart 处理器（FFI 接线在 events.rs）。
-pub fn register(_api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
-    // 摘要不再注册独立面板：与状态栏共用 status-line 单行（footer.after），
-    // 避免输入框下方拆成两行。摘要显示期间由 brief_until 挡住常规覆盖。
-    Ok(())
+pub fn register(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
+    panel::register(api).map_err(|_| -1)
 }
 
 /// BeforeAgentStart 回调（FR-2.1）。
@@ -66,76 +65,93 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
     let prompt = raw.trim().to_string();
-    if prompt.is_empty() || !ctx.settings.settings.brief_enabled {
+    if prompt.is_empty() {
         return;
     }
-    // FR-2.1.3：compare_exchange false→true，已有任务在飞则跳过。
-    if ctx
-        .busy
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return;
-    }
-
-    // 模板数据在当前线程取好（history/cfg 不跨线程），模型调用交给后台线程。
+    // 摘要上下文只使用本轮之前的记录；随后保存当前输入供后续轮次使用。
     let history_block = ctx.history.block(ctx.settings.settings.brief_rounds);
-    let timeout = Duration::from_secs(ctx.settings.settings.llm_timeout_secs);
-    let seq = ctx.seq.fetch_add(1, Ordering::SeqCst);
-
+    ctx.history.push_user(&prompt);
+    if !ctx.settings.settings.brief_enabled {
+        return;
+    }
+    // 新提交开始时立即替换旧摘要为进行中提示，避免后台请求期间 UI 空白。
+    let seq = ctx.seq.fetch_add(1, Ordering::SeqCst) + 1;
+    if let Err(error) = panel::show(&ctx.api, "⌛ 正在获取摘要…") {
+        notify_brief_error(&ctx.api, &error);
+    }
+    let provider = ctx.settings.settings.brief_provider.clone();
+    let model = ctx.settings.settings.brief_model.clone();
+    let timeout_secs = ctx.settings.settings.brief_timeout_secs;
+    let ctx_for_worker = Arc::clone(&ctx);
     std::thread::spawn(move || {
         let full_prompt = brief_prompt(&history_block, &prompt);
-        let result = llm::run_once(&ctx.api, &full_prompt, timeout);
-        ctx.busy.store(false, Ordering::SeqCst);
-
+        let result = http::summarize(&provider, &model, timeout_secs, &full_prompt);
+        if ctx_for_worker.seq.load(Ordering::SeqCst) != seq {
+            return; // 新提交已开始，旧结果不再显示。
+        }
         match result {
             Ok(text) => {
                 let clamped = clamp_brief(&text);
                 if !clamped.is_empty() {
-                    set_brief_text(&ctx, &format!("✎ {}", clamped), seq);
+                    if let Err(error) = panel::show(&ctx_for_worker.api, &format!("✎ {clamped}"))
+                    {
+                        notify_brief_error(&ctx_for_worker.api, &error);
+                    } else if let Ok(mut until) = ctx_for_worker.brief_until.lock() {
+                        *until = Some(
+                            Instant::now()
+                                + Duration::from_millis(
+                                    ctx_for_worker.settings.settings.brief_clear_ms,
+                                ),
+                        );
+                    }
                 } else {
-                    notify_brief_error(&ctx.api, "摘要生成失败：模型返回了空内容");
+                    show_brief_failure(&ctx_for_worker, seq, "模型返回了空内容");
                 }
             }
-            Err(llm::LlmError::Unsupported(error)) => {
-                notify_brief_error(
-                    &ctx.api,
-                    &format!("摘要不可用：宿主拒绝 IndependentRun（{error}）"),
-                );
-            }
-            Err(error) => {
-                notify_brief_error(&ctx.api, &format!("摘要生成失败：{error}"));
-            }
+            Err(error) => show_brief_failure(&ctx_for_worker, seq, &error),
         }
     });
 }
+/// 在摘要面板显示失败状态，并通过通知提供详细错误原因。
+fn show_brief_failure(ctx: &EventContext, seq: u64, error: &str) {
+    if ctx.seq.load(Ordering::SeqCst) != seq {
+        return;
+    }
+    if let Err(panel_error) = panel::show(&ctx.api, "✗ 摘要获取失败") {
+        notify_brief_error(&ctx.api, &panel_error);
+    }
+    if let Ok(mut until) = ctx.brief_until.lock() {
+        *until = Some(Instant::now() + Duration::from_millis(ctx.settings.settings.brief_clear_ms));
+    }
+    notify_brief_error(&ctx.api, &format!("摘要生成失败：{error}"));
+}
+
 /// 向当前 TUI 发送摘要失败原因，不包含输入正文或模型输出。
 fn notify_brief_error(api: &crate::host::action::ActionApi, message: &str) {
     let payload = serde_json::json!({"message": message, "notifyType": "error"}).to_string();
     let _ = api.call(rpi_plugin_sdk::RuntimeActionId::UiNotify, payload.as_str());
 }
 
-/// 写摘要到 status-line 面板（与状态栏共用单行，FR-2.3.1 修订）。
-///
-/// brief_until 挡住 1s 定时线程的常规覆盖，到期自动恢复状态栏内容。
-/// 写前确认 seq 仍是最新（FR-2.3.2 连续提交以最新为准）。
-fn set_brief_text(ctx: &EventContext, text: &str, seq: u64) {
-    // 最新序号检查：只有当自己不落后于最新 seq 时才落盘。
-    let latest = ctx.seq.load(Ordering::SeqCst);
-    if seq + 1 < latest {
-        return;
+/// 处理摘要显示超时；过期面板被隐藏，状态栏 SetStatus 不受影响。
+pub fn expire_panel(ctx: &EventContext) {
+    let expired = ctx
+        .brief_until
+        .lock()
+        .ok()
+        .and_then(|mut until| {
+            if until.is_some_and(|deadline| Instant::now() >= deadline) {
+                *until = None;
+                Some(true)
+            } else {
+                Some(false)
+            }
+        })
+        .unwrap_or(false);
+    if expired {
+        if let Err(error) = panel::hide(&ctx.api) {
+            notify_brief_error(&ctx.api, &format!("关闭摘要面板失败：{error}"));
+        }
     }
-    if let Ok(mut slot) = ctx.settings.brief_text.lock() {
-        *slot = format!("{}", text);
-    }
-    // 摘要显示窗口：到期后定时线程恢复常规状态栏文本。
-    let clear_ms = ctx.settings.settings.brief_clear_ms;
-    if let Ok(mut until) = ctx.brief_until.lock() {
-        *until = Some(Instant::now() + std::time::Duration::from_millis(clear_ms));
-    }
-    // 直接写 SetStatus（状态栏唯一通道），brief_until 窗口挡住定时线程的
-    // 常规覆盖，到期自动恢复状态栏内容。
-    let _ = crate::status::write_text(&ctx.api, false, text);
 }
 
 #[cfg(test)]

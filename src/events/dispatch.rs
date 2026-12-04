@@ -64,7 +64,7 @@ pub fn on_event(ctx: &EventContext, tag: EventTag, data: &str) -> bool {
                 }
                 let snapshot = text.to_string();
                 drop(s);
-                ctx.history.push(&snapshot);
+                ctx.history.push_assistant(&snapshot);
                 true
             } else {
                 false
@@ -261,7 +261,10 @@ rpi_plugin_sdk::event_handler! {
         let Some(payload) = event.data_text() else {
             return 0;
         };
-        if let Some(arc) = EventContext::global() { let p = payload.as_str(); crate::brief::on_before_agent_start(arc, p); }
+        if let Some(arc) = EventContext::global() {
+            let p = payload.as_str();
+            crate::brief::on_before_agent_start(arc, p);
+        }
         0
     }
 }
@@ -299,7 +302,6 @@ pub(super) unsafe fn event_ctx(ptr: *mut std::ffi::c_void) -> Option<&'static Ev
     Some(unsafe { std::mem::transmute::<&EventContext, &'static EventContext>(sref) })
 }
 
-
 // ---- registry 跨模块入口：私有 FFI 回调的 pub 包装 ----
 
 /// MessageEnd 等聚合回调（registry 注册表用）。
@@ -309,8 +311,6 @@ pub(super) extern "C" fn message_end_cb(
 ) -> i32 {
     on_message_end(raw, data)
 }
-
-
 
 /// BeforeAgentStart 回调（brief 触发）。
 pub(super) extern "C" fn before_agent_start_cb(

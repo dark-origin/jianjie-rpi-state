@@ -32,7 +32,7 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 ### 任务摘要（brief，默认开启）
 
-每次提交消息后自动结合最近 3 轮历史生成 ≤150 字需求摘要，显示在输入框下方（`footer.after` 面板），60 秒后自动隐藏。模型调用走 `IndependentRun`（继承会话 provider 绑定，无需额外配置 API key）。
+每次提交消息后在后台通过 OpenAI-compatible HTTP API 生成 ≤150 字需求摘要，显示在输入框上方独立面板（`editor.above`），默认 60 秒后隐藏。默认读取 `~/.rpi/agent/models.json` 的 `magpie/group/free` endpoint 和 API key；配置可在扩展 JSON 中覆盖 provider/model。摘要使用最近 3 组 user/assistant 对话作为上下文。
 
 ### 提示词增强（enhance，默认开启）
 
@@ -40,18 +40,27 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 > 快捷键用 F2 而非 Ctrl+E 的原因：宿主按键路由限制——输入框有草稿时仅功能键会分发给扩展（见规格第 5 节）。
 
-## 配置（环境变量，均有默认值）
+## 配置
 
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `JJSTATE_STATUS` | 1 | 状态栏开关 |
-| `JJSTATE_BRIEF` | 1 | 摘要开关 |
-| `JJSTATE_ENHANCE` | 1 | 增强开关 |
-| `JJSTATE_BRIEF_ROUNDS` | 3 | 摘要结合的历史轮数 |
-| `JJSTATE_ENHANCE_ROUNDS` | 4 | 增强结合的历史轮数 |
-| `JJSTATE_TIMEOUT` | 120 | 模型调用超时（秒） |
-| `JJSTATE_BRIEF_CLEAR_MS` | 60000 | 摘要显示时长（毫秒） |
-| `JJSTATE_DEDUP` | 1 | 去重模式（隐藏与内置 footer 重复的字段） |
+扩展配置文件：`~/.rpi/agent/jianjie-rpi-state.json`（缺省字段使用内置默认值）。
+
+```json
+{
+  "status": { "enabled": true, "segments": "git,context,tokenrate,time" },
+  "brief": {
+    "enabled": true,
+    "provider": "magpie",
+    "model": "group/free",
+    "rounds": 3,
+    "timeoutSecs": 30,
+    "clearMs": 60000
+  },
+  "enhance": { "enabled": true, "rounds": 4, "key": "f2" },
+  "llm": { "timeoutSecs": 120 }
+}
+```
+
+摘要 endpoint/API key 从 `~/.rpi/agent/models.json` 中对应 provider 配置读取，不复制到扩展配置，也不会写入日志。
 
 ## 安装
 
@@ -78,7 +87,7 @@ rpi dev-local       # 隔离调试（TUI 交互验证 UI）
 - `tok/s`/TTFT 为最近一次请求的测量值，非滑动平均；
 - headless 模式事件 payload 精简，性能字段自动隐藏；
 - 状态栏位置在 Windows 默认 Fullscreen TUI 下用 overlay 悬浮（`sidebar` 槽位在该模式下渲染为侧栏，位置错误）；
-- brief 依赖宿主 `IndependentRun` 支持，不支持时静默降级。
+- brief 通过扩展后台 HTTP 请求配置的 OpenAI-compatible provider；失败时在 UI 中通知。
 
 详见 `doc/requirements.md`（需求规格说明书，含数据源、边界与验收标准）。
 

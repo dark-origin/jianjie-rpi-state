@@ -73,23 +73,23 @@ rpi 的 TUI footer 原生提供两行状态（cwd/分支行与 token/成本行�
 
 **FR-2.2 生成**
 
-- FR-2.2.1 通过 `IndependentRun.start` 调用模型：结合最近 N 轮历史（默认 3 轮）与本次 prompt，maxTurns=1，超时默认 120s。
-- FR-2.2.2 历史来自扩展缓存的 `MessageEnd` assistant 文本；单消息截断 1500 字符，历史总块截断 8000 字符（保头 60% / 尾 40%，中间标注省略量）。
+- FR-2.2.1 在专用后台线程通过 OpenAI-compatible Chat Completions HTTP 调用配置的摘要模型；默认 provider/model 为 `magpie/group/free`，读取 RPI `models.json` 中对应 baseUrl/apiKey；默认超时 30s。
+- FR-2.2.2 历史来自扩展缓存的最近 N 组 user/assistant 对话（默认 3 组，可配置）；单条消息截断 1500 字符，历史总块截断 8000 字符（保头 60% / 尾 40%，中间标注省略量）。API key 仅存于内存，不写日志或扩展配置。
 - FR-2.2.3 提示词模板（brief.prompt 语义）：需求澄清助手，输出一段用户视角陈述句 ≤150 字，覆盖"做什么、做到什么范围、必须遵守什么"；缺失信息写【待补充】；不解答、不给方案、不寒暄。
-- FR-2.2.4 `IndependentRun` 不可用时（宿主过旧）降级为不生成，`SetStatus` 提示 "brief unavailable"，不报错中断。
+- FR-2.2.4 provider 配置缺失、HTTP 失败、超时或响应无效时通过 `UiNotify` 显示错误；不阻断主消息提交。
 
 **FR-2.3 展示与清理**
 
-- FR-2.3.1（修订）摘要与状态栏**共用同一个面板**（`status-line`，`footer.after` 单行）：摘要显示期间状态栏面板内容替换为 `✎ ` 前缀的摘要，`brief_until` 窗口（默认 60s）到期后由 1s 定时线程恢复常规状态栏。不注册独立 `brief-line` 面板——避免输入框下方拆成两行。超长按 150 字截断。
-- FR-2.3.2 显示 60s 后自动清除（面板 `visible=false`）；新摘要到达即覆盖。
-- FR-2.3.3 生成失败（超时/错误）静默，仅日志，不显示面板。
+- FR-2.3.1 摘要注册独立 `UiComponent` 文本面板 `jianjie-brief-summary`，slot 为 `editor.above`，与 SetStatus 状态栏互不覆盖；面板文本以前缀 `✎ ` 显示，超长按 150 字截断。
+- FR-2.3.2 默认显示 60s 后自动隐藏；新消息到达时先隐藏旧摘要，新请求完成后仅展示最新请求结果。
+- FR-2.3.3 生成失败时通过 TUI notification 显示原因，不暴露 API key、请求头或 prompt。
 
 **验收标准**
 
-- AC-2.1 发送任意非空消息后，输入框下方面板在模型返回时限内出现 ✎ 摘要。
-- AC-2.2 摘要 ≤150 字、不含列表/标题/寒暄。
-- AC-2.3 60s 后面板消失；连续提交时以最新摘要为准。
-- AC-2.4 模型调用失败不影响主会话运行。
+- AC-2.1 发送任意非空消息后，后台向配置模型请求摘要，输入框上方独立面板出现 ✎ 摘要，SetStatus 状态栏保持不变。
+- AC-2.2 摘要 ≤150 字、不含列表/标题/寒暄；历史上下文包含最近 N 组 user/assistant 对话。
+- AC-2.3 默认 60s 后面板隐藏；连续提交时只展示最新摘要。
+- AC-2.4 provider/API 配置错误、HTTP 错误和超时均显示 UI 通知，不影响主会话运行；API key 不出现在日志。
 
 ### FR-3 提示词增强（enhance）
 

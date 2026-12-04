@@ -1,10 +1,10 @@
 //! FFI 回调注册、全局句柄、1s 定时刷新线程与生命周期钩子。
 
+use super::dispatch::{before_agent_start_cb, input_cb, message_end_cb};
 use super::store::StateStore;
 use crate::history::History;
 use crate::host::action::ActionApi;
 use crate::settings::ExtensionContext;
-use super::dispatch::{before_agent_start_cb, input_cb, message_end_cb};
 use rpi_plugin_sdk::{EventHandlerFn, EventTag};
 use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex};
@@ -50,7 +50,8 @@ pub(super) static EVENT_CONTEXT: std::sync::OnceLock<Mutex<Option<Arc<EventConte
     std::sync::OnceLock::new();
 
 /// 定时刷新线程的停止标志（SessionShutdown 置位）。
-pub(super) static SHUTDOWN_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) static SHUTDOWN_FLAG: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 /// 定时线程的 JoinHandle（finish_shutdown 时 join，防 reload 后旧线程写 stale bridge）。
 pub(super) static TIMER_JOIN: Mutex<Option<std::thread::JoinHandle<()>>> = Mutex::new(None);
 
@@ -119,14 +120,9 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
             let Some(ctx) = timer_ctx.upgrade() else {
                 break; // 会话结束，EventContext 已释放
             };
+            crate::brief::expire_panel(&ctx);
             let text = crate::status::compose(&ctx);
-            let _ = crate::status::write_text(
-                &timer_api,
-                ctx.settings
-                    .panel_available
-                    .load(std::sync::atomic::Ordering::SeqCst),
-                text.as_str(),
-            );
+            let _ = crate::status::write_text(&timer_api, false, text.as_str());
         }
     });
     if let Ok(mut slot) = TIMER_JOIN.lock() {
@@ -258,7 +254,7 @@ mod tests {
         let s = c.store.lock().unwrap();
         assert_eq!(s.input_tokens, 10);
         drop(s);
-        assert_eq!(c.history.block(3), "hi");
+        assert_eq!(c.history.block(3), "助手：hi");
     }
 
     #[test]
@@ -288,7 +284,7 @@ mod tests {
         assert!(s.last_speed.is_some());
         assert!(s.last_turn_tokens > 0);
         drop(s);
-        assert_eq!(c.history.block(3), "ok");
+        assert_eq!(c.history.block(3), "助手：ok");
     }
 
     #[test]
