@@ -13,6 +13,7 @@ pub mod events;
 pub mod git;
 pub mod history;
 pub mod host;
+pub mod mentions;
 pub mod settings;
 pub mod slots;
 pub mod status;
@@ -75,6 +76,7 @@ fn register_all(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
     }
     brief::register(api)?;
     enhance::register(api)?;
+    mentions::register(api)?;
     // 插槽 Demo：/slots 命令（失败不阻断其他能力）。
     let _ = slots::register(api);
     Ok(())

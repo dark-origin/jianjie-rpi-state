@@ -34,6 +34,10 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 每次提交消息后在后台通过 OpenAI-compatible HTTP API 生成 ≤150 字需求摘要，显示在输入框上方独立面板（`editor.above`），默认 60 秒后隐藏。默认读取 `~/.rpi/agent/models.json` 的 `magpie/group/free` endpoint 和 API key；配置可在扩展 JSON 中覆盖 provider/model。摘要使用最近 3 组 user/assistant 对话作为上下文。
 
+### `#` Skill / 工具补全
+
+在输入框输入 `#` 可检索当前 RPI 可发现的 Skill 和当前会话活动工具（包括已启用的 MCP 工具）。候选以 `#skill:<name>` 或 `#tool:<name>` 插入草稿；该功能提供发现与引用提示，不会直接执行 MCP 工具，实际工具调用仍由模型和 RPI 正常调度。
+
 ### 提示词增强（enhance，默认开启）
 
 输入框有草稿时按 **F2**：结合最近 4 轮历史把草稿增强为四段结构化提示词（任务目标/输出要求/任务约束/注意事项）并写回输入框；**再按 F2 恢复原文**。空草稿有提示，带修饰键的组合不抢占。
