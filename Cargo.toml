@@ -10,5 +10,5 @@ description = "rpi extension: omp-style status line, task brief and prompt enhan
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-rpi-plugin-sdk = "0.31.0"
+rpi-plugin-sdk = "0.36"
 serde_json = "1"

@@ -8,7 +8,6 @@
 
 use crate::events::EventContext;
 use crate::llm;
-use rpi_plugin_sdk::RuntimeActionId;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -124,13 +123,9 @@ fn set_brief_text(ctx: &EventContext, text: &str, seq: u64) {
     if let Ok(mut until) = ctx.brief_until.lock() {
         *until = Some(Instant::now() + std::time::Duration::from_millis(clear_ms));
     }
-    let quoted = serde_json::json!(text);
-    let payload = format!(
-        "{{\"op\":\"update\",\"id\":\"{}\",\"text\":{}}}",
-        crate::status::PANEL_ID,
-        quoted
-    );
-    let _ = ctx.api.call(RuntimeActionId::UiComponent, payload.as_str());
+    // 直接写 SetStatus（状态栏唯一通道），brief_until 窗口挡住定时线程的
+    // 常规覆盖，到期自动恢复状态栏内容。
+    let _ = crate::status::write_text(&ctx.api, false, text);
 }
 
 #[cfg(test)]

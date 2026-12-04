@@ -15,6 +15,7 @@ pub mod history;
 pub mod llm;
 pub mod render;
 pub mod settings;
+pub mod slots;
 pub mod status;
 
 use rpi_plugin_sdk::StbStringRef;
@@ -74,5 +75,7 @@ fn register_all(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
     }
     brief::register(api)?;
     enhance::register(api)?;
+    // 插槽 Demo：/slots 命令（失败不阻断其他能力）。
+    let _ = slots::register(api);
     Ok(())
 }

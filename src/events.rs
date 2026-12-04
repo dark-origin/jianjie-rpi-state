@@ -61,8 +61,6 @@ pub struct StateStore {
     pub turn_start: Option<Instant>,
     /// 会话 id 前 8 位（session 段）。
     pub session_id_short: String,
-    /// git staged 计数（+N）。
-    pub git_staged: u64,
 }
 
 /// 回调共享上下文：`user_data` 裸指针指向的内容。

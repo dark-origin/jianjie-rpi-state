@@ -40,10 +40,10 @@ fn ac11_status_line_performance_fields() {
 
 #[test]
 fn ac13_git_parse() {
-    let info = git::parse("## main...origin/main\n M a.rs\n?? b.txt\n").unwrap();
+    let info =
+        git::parse("## main...origin/main\n M a.rs\n?? b.txt\n", "D:/work/demo-repo").unwrap();
+    assert_eq!(info.name, "demo-repo");
     assert_eq!(info.branch, "main");
-    assert_eq!(info.dirty, 1);
-    assert_eq!(info.untracked, 1);
 }
 
 #[test]

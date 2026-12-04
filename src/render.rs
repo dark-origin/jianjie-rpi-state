@@ -105,32 +105,7 @@ pub fn format_clock() -> String {
     )
 }
 
-/// cwd 缩短：home 前缀替换为 `~`（FR-1.1.3）。
-///
-/// home 取 `USERPROFILE`（Windows）或 `HOME`（Unix）；分隔符用
-/// `char::from_u32` 构造，避免源码中出现路径分隔符字面量。
-pub fn shorten_cwd(cwd: &str) -> String {
-    let slash: char = std::char::from_u32(0x2F).unwrap();
-    let backslash: char = std::char::from_u32(0x5C).unwrap();
-    let seps = [slash, backslash];
-    let home = std::env::var("USERPROFILE")
-        .or_else(|_| std::env::var("HOME"))
-        .unwrap_or_default();
-    let home_trimmed: String = home.trim_matches(|c| seps.contains(&c)).to_owned();
-    if home_trimmed.is_empty() {
-        return cwd.to_string();
-    }
-    if cwd == home_trimmed {
-        return "~".to_owned();
-    }
-    for sep in seps {
-        let prefix = format!("{}{}", home_trimmed, sep);
-        if let Some(rest) = cwd.strip_prefix(&prefix) {
-            return format!("~{}{}", sep, rest);
-        }
-    }
-    cwd.to_string()
-}
+/// cwd 缩短已随 Path 段删除（1–4/19 段清理）。
 
 // ---------------------------------------------------------------------------
 // 段注册表
@@ -141,14 +116,6 @@ pub fn shorten_cwd(cwd: &str) -> String {
 /// 顺序由 `JJSTATE_SEGMENTS` 配置（逗号分隔），缺省用 [`DEFAULT_SEGMENTS`]。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SegmentId {
-    /// π 前缀 + 回合计时（运行中每秒 tick）。
-    Pi,
-    /// 模型 id（dedup 时隐藏）。
-    Model,
-    /// thinking level（dedup 时隐藏）。
-    Thinking,
-    /// cwd（home 截断）。
-    Path,
     /// git 分支与三态计数 `+N *N ?M`。
     Git,
     /// 上下文占用条 + 窗口绝对值 `──18%──┃ 177K/1.0M`。
@@ -177,18 +144,12 @@ pub enum SegmentId {
     Cost,
     /// ⏱ 会话时长。
     TimeSpent,
-    /// session id 前 8 位。
-    Session,
     /// 本地时钟。
     Time,
 }
 
 /// 默认段顺序（居左；dedup 项由段内自行隐藏）。
 pub const DEFAULT_SEGMENTS: &[SegmentId] = &[
-    SegmentId::Pi,
-    SegmentId::Model,
-    SegmentId::Thinking,
-    SegmentId::Path,
     SegmentId::Git,
     SegmentId::Context,
     SegmentId::CacheHit,
@@ -203,7 +164,6 @@ pub const DEFAULT_SEGMENTS: &[SegmentId] = &[
     SegmentId::TotalTokens,
     SegmentId::Cost,
     SegmentId::TimeSpent,
-    SegmentId::Session,
     SegmentId::Time,
 ];
 
@@ -218,10 +178,6 @@ pub fn parse_segments(spec: &str) -> Vec<SegmentId> {
         .filter_map(|raw| {
             let name = raw.trim().to_lowercase();
             match name.as_str() {
-                "pi" => Some(SegmentId::Pi),
-                "model" => Some(SegmentId::Model),
-                "thinking" => Some(SegmentId::Thinking),
-                "path" | "cwd" => Some(SegmentId::Path),
                 "git" | "branch" => Some(SegmentId::Git),
                 "context" | "ctx" => Some(SegmentId::Context),
                 "cachehit" | "cache" => Some(SegmentId::CacheHit),
@@ -236,7 +192,6 @@ pub fn parse_segments(spec: &str) -> Vec<SegmentId> {
                 "totaltokens" | "total" => Some(SegmentId::TotalTokens),
                 "cost" => Some(SegmentId::Cost),
                 "timespent" | "elapsed" => Some(SegmentId::TimeSpent),
-                "session" | "sessionid" => Some(SegmentId::Session),
                 "time" | "clock" => Some(SegmentId::Time),
                 _ => None,
             }
@@ -260,19 +215,6 @@ pub fn cache_hit_rate(store: &StateStore) -> Option<f64> {
     Some(store.cache_read_tokens as f64 / total as f64 * 100.0)
 }
 
-/// 回合计时标签（运行中每秒 tick，空闲隐藏；OMP brandTimer 同格式）。
-fn turn_elapsed_label(store: &StateStore) -> Option<String> {
-    let start = store.turn_start?;
-    let secs = start.elapsed().as_secs();
-    Some(if secs < 60 {
-        format!("{}s", secs)
-    } else if secs < 3600 {
-        format!("{}m", secs / 60)
-    } else {
-        format!("{}h", (secs / 3600).min(99))
-    })
-}
-
 /// 单段渲染：返回 None 表示该段当前缺数据，整体隐藏。
 fn render_segment(
     id: SegmentId,
@@ -281,47 +223,9 @@ fn render_segment(
     dedup: bool,
 ) -> Option<String> {
     match id {
-        SegmentId::Pi => {
-            // 运行中显示回合计时（brandSpinner+timer 的静态等价）。
-            Some(match turn_elapsed_label(store) {
-                Some(t) => format!("π {}", t),
-                None => "π".to_owned(),
-            })
-        }
-        SegmentId::Model => {
-            if dedup || store.model_id.is_empty() {
-                None
-            } else {
-                Some(store.model_id.to_owned())
-            }
-        }
-        SegmentId::Thinking => {
-            if dedup || store.thinking_level.is_empty() {
-                None
-            } else {
-                Some(store.thinking_level.to_owned())
-            }
-        }
-        SegmentId::Path => {
-            if store.cwd.is_empty() {
-                None
-            } else {
-                Some(shorten_cwd(&store.cwd))
-            }
-        }
         SegmentId::Git => {
             let git = git_info?;
-            let mut seg = format!("⑂ {}", git.branch);
-            if git.staged > 0 {
-                seg.push_str(&format!(" +{}", git.staged));
-            }
-            if git.dirty > 0 {
-                seg.push_str(&format!(" *{}", git.dirty));
-            }
-            if git.untracked > 0 {
-                seg.push_str(&format!(" ?{}", git.untracked));
-            }
-            Some(seg)
+            Some(format!("{} ✱ {}", git.name, git.branch))
         }
         SegmentId::Context => {
             let window = context_window(&store.model_id)?;
@@ -415,13 +319,6 @@ fn render_segment(
             let start = store.session_start?;
             Some(format!("⏱ {}", format_elapsed(start)))
         }
-        SegmentId::Session => {
-            if store.session_id_short.is_empty() {
-                None
-            } else {
-                Some(store.session_id_short.to_owned())
-            }
-        }
         SegmentId::Time => Some(format_clock()),
     }
 }
@@ -467,46 +364,40 @@ mod tests {
     fn full_line_matches_spec() {
         let store = base_store();
         let line = compose_status_line(&store, None, false, DEFAULT_SEGMENTS);
-        assert!(line.starts_with("π ▶ zai/glm-5.3-flash ▶ medium"));
-        assert!(!line.contains("💾"));
-        // dedup=false：token/cost 段在 DEFAULT_SEGMENTS 中没有独立段（并入 Σ），
-        // 但 cost 段有。
+        // 已删段（π/模型/thinking/path/session）不再出现。
+        assert!(!line.contains("π") && !line.contains("glm"));
+        assert!(!line.contains("medium"));
         assert!(line.contains("$0.49"));
         assert!(line.contains("⏱"));
     }
 
     #[test]
-    fn dedup_hides_model_thinking_cost() {
+    fn dedup_hides_cost() {
         let store = base_store();
         let line = compose_status_line(&store, None, true, DEFAULT_SEGMENTS);
-        assert!(!line.contains("glm"));
         assert!(!line.contains("$0.49"));
     }
 
     #[test]
-    fn git_segment_three_state() {
+    fn git_segment_name_and_branch() {
         let store = base_store();
         let git = GitInfo {
+            name: "jianjie-rpi-state".into(),
             branch: "master".into(),
-            dirty: 3,
-            untracked: 1,
-            staged: 2,
         };
         let line = compose_status_line(&store, Some(&git), true, DEFAULT_SEGMENTS);
-        assert!(line.contains("⑂ master +2 *3 ?1"));
+        assert!(line.contains("jianjie-rpi-state ✱ master"));
     }
 
     #[test]
     fn git_zero_counts_omitted() {
         let store = base_store();
         let git = GitInfo {
+            name: "demo".into(),
             branch: "main".into(),
-            dirty: 0,
-            untracked: 0,
-            staged: 0,
         };
         let line = compose_status_line(&store, Some(&git), true, DEFAULT_SEGMENTS);
-        assert!(line.contains("⑂ main"));
+        assert!(line.contains("demo ✱ main"));
         assert!(!line.contains("*"));
     }
 
@@ -549,7 +440,8 @@ mod tests {
     fn missing_fields_hidden() {
         let store = StateStore::default();
         let line = compose_status_line(&store, None, false, DEFAULT_SEGMENTS);
-        assert!(line.starts_with("π"));
+        // 已删段不再出现；无数据段（⚡/Σ 等）隐藏。
+        assert!(!line.contains("π"));
         assert!(!line.contains("⚡"));
         assert!(!line.contains("Σ"));
     }
@@ -557,21 +449,17 @@ mod tests {
     #[test]
     fn segments_order_configurable() {
         let store = base_store();
-        // 只显示 path + time，按指定顺序。
-        let line = compose_status_line(&store, None, true, &[SegmentId::Time, SegmentId::Path]);
-        let parts: Vec<&str> = line.split(SEPARATOR).collect();
-        assert_eq!(parts.len(), 2);
-        // time 在前（用户配置顺序优先）。
-        assert!(parts[0].contains(':'));
-        assert!(parts[1].contains(".rpi") || parts[1].contains("rpi"));
+        // 只显示 git + time，按指定顺序。
+        let line = compose_status_line(&store, None, true, &[SegmentId::Time, SegmentId::Git]);
+        // git 段无 git 信息时隐藏，只剩 time。
+        assert!(line.contains(':'));
     }
 
     #[test]
     fn parse_segments_aliases() {
         assert_eq!(
-            parse_segments("pi,git,speed,time"),
+            parse_segments("git,speed,time"),
             vec![
-                SegmentId::Pi,
                 SegmentId::Git,
                 SegmentId::TokenRate,
                 SegmentId::Time
@@ -579,8 +467,8 @@ mod tests {
         );
         // 非法段名忽略。
         assert_eq!(
-            parse_segments("pi,bogus,time"),
-            vec![SegmentId::Pi, SegmentId::Time]
+            parse_segments("bogus,time"),
+            vec![SegmentId::Time]
         );
         // 空串给默认。
         assert_eq!(parse_segments(""), DEFAULT_SEGMENTS.to_vec());
@@ -597,39 +485,11 @@ mod tests {
     }
 
     #[test]
-    fn pi_segment_turn_timer() {
-        let mut store = base_store();
-        // 空闲：只有 π。
-        let line = compose_status_line(&store, None, true, &[SegmentId::Pi]);
-        assert_eq!(line, "π");
-        // 运行中：π + 回合秒数（turn_start 由 MessageStart 设置）。
-        store.turn_start = Some(Instant::now());
-        let line = compose_status_line(&store, None, true, &[SegmentId::Pi]);
-        assert!(line.starts_with("π ") && line.contains('s'));
-    }
-}
-
-#[cfg(test)]
-mod cwd_tests {
-    use super::*;
-
-    #[test]
-    fn shorten_non_home_path_untouched() {
-        // 与 home 无关的路径原样返回。
-        let p: String = String::from_utf8(vec![
-            0x43, 0x3A, 0x5C, 0x6F, 0x74, 0x68, 0x65, 0x72, 0x5C, 0x64, 0x69, 0x72,
-        ])
-        .unwrap();
-        let out = shorten_cwd(&p);
-        assert!(out.contains("other"));
-    }
-
-    #[test]
-    fn seps_from_codepoints() {
-        let slash: char = std::char::from_u32(0x2F).unwrap();
-        let backslash: char = std::char::from_u32(0x5C).unwrap();
-        assert_eq!(slash, '/');
-        assert_eq!(backslash, std::char::from_u32(0x5C).unwrap());
+    fn time_segment_clock() {
+        let store = base_store();
+        let line = compose_status_line(&store, None, true, &[SegmentId::Time]);
+        // 时钟段含冒号（HH:MM）。
+        assert!(line.contains(':'));
     }
 }
 

@@ -1,6 +1,6 @@
-//! git 采集（T2.2，FR-1.1.4）：分支与变更计数。
+//! git 采集（FR-1.1.4）：仓库名与分支。
 //!
-//! 子进程 `git status --porcelain -b` 解析；1s 节流 + 500ms 超时
+//! 子进程 `git status --porcelain -b` 探测 + cwd 目录名作仓库名；1s 节流
 //! （NFR-4）；非 git 仓库返回 `None`（FR-1.2.3 隐藏该段）。
 
 use std::process::Command;
@@ -10,14 +10,10 @@ use std::time::{Duration, Instant};
 /// 采集结果。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct GitInfo {
+    /// 仓库名（cwd 目录名）。
+    pub name: String,
     /// 当前分支名。
     pub branch: String,
-    /// 已跟踪文件的变更数（`*N`）。
-    pub dirty: usize,
-    /// 未跟踪文件数（`?M`）。
-    pub untracked: usize,
-    /// 已暂存文件数（`+N`，OMP staged 段同源）。
-    pub staged: usize,
 }
 
 /// 节流状态：记录上次成功刷新时间，避免频繁起子进程。
@@ -69,14 +65,13 @@ fn collect(cwd: &str) -> Option<GitInfo> {
     if !output.status.success() {
         return None;
     }
-    parse(&String::from_utf8_lossy(&output.stdout))
+    parse(&String::from_utf8_lossy(&output.stdout), cwd)
 }
 
-/// 解析 `git status --porcelain -b` 输出。
+/// 解析 `git status --porcelain -b` 输出；仓库名取 cwd 末段目录名。
 ///
-/// 首行 `## branch...[origin]`；其余行两字符状态码 + 路径：
-/// `??` 计入 untracked，其余计入 dirty。
-pub fn parse(stdout: &str) -> Option<GitInfo> {
+/// 首行 `## branch...[origin]`；其余行仅用于确认仓库有效。
+pub fn parse(stdout: &str, cwd: &str) -> Option<GitInfo> {
     let mut lines = stdout.lines();
     let head = lines.next()?;
     let branch = head.strip_prefix("## ").map(|rest| {
@@ -86,37 +81,14 @@ pub fn parse(stdout: &str) -> Option<GitInfo> {
     if branch.is_empty() {
         return None;
     }
-    let mut dirty = 0usize;
-    let mut untracked = 0usize;
-    let mut staged = 0usize;
-    for line in lines {
-        if line.len() < 2 {
-            continue;
-        }
-        if line.starts_with("?? ") {
-            untracked += 1;
-        } else if line.starts_with("## ") {
-            continue;
-        } else {
-            // porcelain XY 两列：X=staged 状态（非空格即有暂存变更），
-            // Y=unstaged（OMP git 段同规则）。
-            let mut chars = line.chars();
-            let x = chars.next().unwrap_or(' ');
-            if x != ' ' && x != '?' {
-                staged += 1;
-            }
-            let y = chars.next().unwrap_or(' ');
-            if y != ' ' {
-                dirty += 1;
-            }
-        }
-    }
-    Some(GitInfo {
-        branch,
-        dirty,
-        untracked,
-        staged,
-    })
+    let name = cwd
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()
+        .filter(|n| !n.is_empty())
+        .unwrap_or(cwd)
+        .to_owned();
+    Some(GitInfo { name, branch })
 }
 
 #[cfg(test)]
@@ -124,32 +96,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parse_branch_and_counts() {
-        let out = "## main...origin/main\n M src/lib.rs\n?? new.txt\n M a.rs\n";
-        let info = parse(out).unwrap();
+    fn parse_branch_and_repo_name() {
+        let out = "## main...origin/main\n M src/lib.rs\n?? new.txt\n";
+        let info = parse(out, "D:/work/my-repo").unwrap();
+        assert_eq!(info.name, "my-repo");
         assert_eq!(info.branch, "main");
-        assert_eq!(info.dirty, 2);
-        assert_eq!(info.untracked, 1);
     }
 
     #[test]
     fn parse_detached_head() {
         let out = "## HEAD (no branch)\n";
-        let info = parse(out).unwrap();
+        let info = parse(out, "/tmp/x").unwrap();
         assert_eq!(info.branch, "HEAD (no branch)".split("...").next().unwrap());
-        assert_eq!(info.dirty, 0);
     }
 
     #[test]
     fn parse_empty_is_none() {
-        assert!(parse("").is_none());
-        assert!(parse("fatal: not a git repository").is_none());
-    }
-
-    #[test]
-    fn parse_clean_repo() {
-        let info = parse("## main\n").unwrap();
-        assert_eq!(info.dirty, 0);
-        assert_eq!(info.untracked, 0);
+        assert!(parse("", "/tmp").is_none());
+        assert!(parse("fatal: not a git repository", "/tmp").is_none());
     }
 }
