@@ -93,18 +93,28 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
                 let clamped = clamp_brief(&text);
                 if !clamped.is_empty() {
                     set_brief_text(&ctx, &format!("✎ {}", clamped), seq);
+                } else {
+                    notify_brief_error(&ctx.api, "摘要生成失败：模型返回了空内容");
                 }
             }
-            Err(llm::LlmError::Unsupported(_msg)) => {
-                // FR-2.2.4 降级：宿主不支持 IndependentRun（headless/旧宿主常态），
-                // 静默不占状态栏（实测提示反而干扰用户）。
+            Err(llm::LlmError::Unsupported(error)) => {
+                notify_brief_error(
+                    &ctx.api,
+                    &format!("摘要不可用：宿主拒绝 IndependentRun（{error}）"),
+                );
             }
-            Err(_e) => {
-                // FR-2.3.3 静默失败。
+            Err(error) => {
+                notify_brief_error(&ctx.api, &format!("摘要生成失败：{error}"));
             }
         }
     });
 }
+/// 向当前 TUI 发送摘要失败原因，不包含输入正文或模型输出。
+fn notify_brief_error(api: &crate::host::action::ActionApi, message: &str) {
+    let payload = serde_json::json!({"message": message, "notifyType": "error"}).to_string();
+    let _ = api.call(rpi_plugin_sdk::RuntimeActionId::UiNotify, payload.as_str());
+}
+
 /// 写摘要到 status-line 面板（与状态栏共用单行，FR-2.3.1 修订）。
 ///
 /// brief_until 挡住 1s 定时线程的常规覆盖，到期自动恢复状态栏内容。

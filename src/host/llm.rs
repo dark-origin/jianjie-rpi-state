@@ -42,7 +42,13 @@ pub fn run_once(api: &ActionApi, input: &str, timeout: Duration) -> Result<Strin
     let started = Instant::now();
 
     // 1. start：input 上限 24,000 bytes（authoring 文档约束）。
-    let payload = serde_json::json!({"op": "start", "input": input, "maxTurns": 1}).to_string();
+    let payload = serde_json::json!({
+        "op": "start",
+        "input": input,
+        "maxTurns": 1,
+        "timeoutSeconds": timeout.as_secs().clamp(10, 1800),
+    })
+    .to_string();
     if payload.len() > 24_000 {
         return Err(LlmError::Failed("input exceeds 24KB".into()));
     }
@@ -78,6 +84,14 @@ pub fn run_once(api: &ActionApi, input: &str, timeout: Duration) -> Result<Strin
             .unwrap_or("running");
         match status {
             "running" => std::thread::sleep(POLL_INTERVAL),
+            "failed" => {
+                let error = parsed
+                    .get("error")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("independent run failed");
+                dispose(api, &run_id);
+                return Err(LlmError::Failed(error.to_owned()));
+            }
             _ => {
                 let result = parsed
                     .get("result")
@@ -106,8 +120,16 @@ mod tests {
         // 24KB 上限的静态验证。
         let big = "x".repeat(25_000);
         assert!(big.len() > 24_000);
-        let small = serde_json::json!({"op": "start", "input": "hi", "maxTurns": 1}).to_string();
+        let small = serde_json::json!({
+            "op": "start",
+            "input": "hi",
+            "maxTurns": 1,
+            "timeoutSeconds": 120,
+        })
+        .to_string();
         assert!(small.len() < 24_000);
+        let parsed: serde_json::Value = serde_json::from_str(&small).unwrap();
+        assert_eq!(parsed["timeoutSeconds"], 120);
     }
 
     #[test]
