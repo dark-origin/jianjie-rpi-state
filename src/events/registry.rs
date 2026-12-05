@@ -120,7 +120,6 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
             let Some(ctx) = timer_ctx.upgrade() else {
                 break; // 会话结束，EventContext 已释放
             };
-            crate::brief::expire_panel(&ctx);
             let text = crate::status::compose(&ctx);
             let _ = crate::status::write_text(&timer_api, false, text.as_str());
         }
