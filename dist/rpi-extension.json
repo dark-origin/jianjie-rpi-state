@@ -4,15 +4,15 @@
   "version": "0.1.0",
   "repository": "https://github.com/dark-origin/jianjie-rpi-state",
   "tag": "jianjie-rpi-state-v0.1.0",
-  "source_commit": "d9a90c9575650ba81f4ca5f5f26b343d6369ba0e",
+  "source_commit": "e475ecff0ffec9cca08cc456f5bb52b512bec9fd",
   "sdk": { "version": "0.36.1", "plugin_abi": 4 },
   "targets": {
     "x86_64-pc-windows-msvc": {
       "url": "https://github.com/dark-origin/jianjie-rpi-state/releases/download/jianjie-rpi-state-v0.1.0/jianjie-rpi-state-0.1.0-x86_64-pc-windows-msvc.zip",
       "format": "zip",
-      "size": 1803667,
-      "sha256": "ae6b361894237c27a51ab35cb0676b894f5af22cca8440be76d807b07b08e9ac",
-      "library": { "path": "jianjie_rpi_state.dll", "sha256": "4d0247fe0e39477162900557669ef1ef7de06e086bf1b99a2f582ca5fcf33736" }
+      "size": 1816340,
+      "sha256": "2760d5a0928a8214b91b4d705b4405c503102b0d938b6877e49267b737ddbd81",
+      "library": { "path": "jianjie_rpi_state.dll", "sha256": "a2203595b243fa1d331a6ec73a029342c3727d78f3f1d342d0b443a75b9f3907" }
     }
   }
 }
