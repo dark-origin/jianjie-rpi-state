@@ -290,6 +290,10 @@ rpi_plugin_sdk::event_handler! {
             if let Some(arc) = EventContext::global() { let p = payload.as_str(); crate::enhance::on_enhance_key(arc, p); }
             return rpi_plugin_sdk::EVENT_HANDLER_CLAIMED;
         }
+        if crate::enhance::is_undo_key(&payload) {
+            if let Some(arc) = EventContext::global() { crate::enhance::on_undo_key(arc); }
+            return rpi_plugin_sdk::EVENT_HANDLER_CLAIMED;
+        }
         0
     }
 }

@@ -144,7 +144,7 @@ fn tool_candidates(tools: &[(String, String)]) -> Vec<Candidate> {
 }
 
 mod tests {
-    use super::{hash_prefix, tool_candidates, Candidate};
+    use super::*;
 
     #[test]
     fn detects_hash_token_only_at_cursor() {

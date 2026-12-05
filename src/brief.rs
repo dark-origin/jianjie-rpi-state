@@ -8,7 +8,7 @@
 use crate::events::EventContext;
 use crate::history;
 #[path = "brief/http.rs"]
-mod http;
+pub(crate) mod http;
 #[path = "brief/log.rs"]
 mod log;
 #[path = "brief/panel.rs"]

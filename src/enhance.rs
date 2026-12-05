@@ -30,6 +30,30 @@ pub fn is_enhance_key(payload: &str, configured_key: &str) -> bool {
     is_press && key_matches && no_modifier
 }
 
+/// 判断 Input 事件是否为 Ctrl+Z 回滚键（仅 Windows；宿主在 Unix 占用该键）。
+pub fn is_undo_key(payload: &str) -> bool {
+    if !cfg!(windows) {
+        return false;
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(payload) else {
+        return false;
+    };
+    let is_press = v.get("kind").and_then(serde_json::Value::as_str) == Some("press");
+    let key_matches = v.get("key").and_then(serde_json::Value::as_str) == Some("z")
+        && v.get("ctrl").and_then(serde_json::Value::as_bool) == Some(true);
+    is_press && key_matches
+}
+
+/// Ctrl+Z 回滚：把输入框恢复为增强前的原稿。
+pub fn on_undo_key(ctx: Arc<EventContext>) {
+    if let Ok(mut undo) = ctx.undo_text.lock() {
+        if let Some(original) = undo.take() {
+            let _ = set_editor_text(&ctx.api, &original);
+            flash_status(&ctx, "✎ 已恢复原稿");
+        }
+    }
+}
+
 /// 读取输入框草稿（FR-3.2.1，action 32）。
 pub fn get_editor_text(api: &llm::ActionApi) -> Result<String, String> {
     let (rc, body) = api.call(RuntimeActionId::GetEditorText, "{}");
@@ -90,18 +114,7 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
         return;
     }
 
-    // 1. 撤销优先（FR-3.3.2）。
-    if let Ok(mut undo) = ctx.undo_text.lock() {
-        if undo.is_some() {
-            if let Some(original) = undo.take() {
-                let _ = set_editor_text(&ctx.api, &original);
-                flash_status(&ctx, "✎ 已恢复原文");
-            }
-            return;
-        }
-    }
-
-    // 2. 在飞去重（busy 标志与 brief 共用：同一时刻只允许一个模型调用）。
+    // 1. 在飞去重（busy 标志与 brief 共用：同一时刻只允许一个模型调用）。
     if ctx
         .busy
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -125,31 +138,153 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
         return;
     }
 
-    // 4. 后台增强（NFR-3）。
+    // 4. 后台增强（NFR-3）：完成后弹出 selector 问答，由用户决定去留。
     let history_block = ctx.history.block(ctx.settings.settings.enhance_rounds);
-    let timeout = std::time::Duration::from_secs(ctx.settings.settings.llm_timeout_secs);
+    let timeout_secs = ctx.settings.settings.llm_timeout_secs;
     flash_status(&ctx, "✎ enhancing…");
+    let provider = ctx.settings.settings.brief_provider.clone();
+    let model = ctx.settings.settings.brief_model.clone();
+    let max_tokens = ctx.settings.settings.brief_max_tokens;
     std::thread::spawn(move || {
         let full_prompt = enhance_prompt(&history_block, &draft);
-        let result = llm::run_once(&ctx.api, &full_prompt, timeout);
+        let result = crate::brief::http::summarize(
+            &provider,
+            &model,
+            timeout_secs,
+            max_tokens,
+            &full_prompt,
+        );
         ctx.busy.store(false, Ordering::SeqCst);
         match result {
             Ok(enhanced) => {
+                // 原文先入撤销缓存；selector 各选项的写入路径共用它，Ctrl+Z 可回滚。
                 if let Ok(mut undo) = ctx.undo_text.lock() {
-                    *undo = Some(draft);
+                    *undo = Some(draft.clone());
                 }
-                let _ = set_editor_text(&ctx.api, &enhanced);
-                flash_status(&ctx, "✎ enhanced（再按 F2 恢复原文）");
+                flash_status(&ctx, "✎ enhanced，请在弹窗中选择是否使用");
+                offer_enhanced_text(&ctx.api, &draft, &enhanced);
             }
-            Err(llm::LlmError::Unsupported(_)) => {
-                flash_status(&ctx, "✎ enhance unavailable（宿主不支持）");
-            }
-            Err(_) => {
-                // FR-3.3.3：保持草稿原样，仅提示。
-                flash_status(&ctx, "✎ enhance failed");
+            Err(error) => {
+                // 保持草稿原样；具体失败原因显示在状态栏。
+                flash_status(&ctx, &format!("✎ enhance failed: {error}"));
             }
         }
     });
+}
+
+/// 弹出增强结果问答：使用 / 弃用 / 自定义编辑。阻塞在宿主 spawned 线程等待 TUI 应答。
+fn offer_enhanced_text(api: &llm::ActionApi, original_draft: &str, enhanced: &str) {
+    let request_id = format!(
+        "enhance-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis())
+            .unwrap_or(0)
+    );
+    let open_payload = serde_json::json!({
+        "op": "open",
+        "requestId": request_id,
+        "ui": {
+            "kind": "selector",
+            "question": format!("AI 增强完成。是否使用以下增强后的提示词？\n\n{enhanced}"),
+            "options": [
+                {"title": "使用增强后的文本", "description": "替换输入框中的原草稿"},
+                {"title": "弃用增强后的文本", "description": "保留原草稿"},
+                {"title": "自定义编辑", "description": "在编辑框中调整增强结果"}
+            ]
+        }
+    })
+    .to_string();
+    let (rc, open_body) = api.call(RuntimeActionId::UiDialog, &open_payload);
+    if rc != 0 {
+        // 对话框不可用（headless 等）：退回直接替换，保持功能可用。
+        apply_enhanced_text(api, enhanced);
+        return;
+    }
+    // open 在宿主侧同步等待 TUI 应答；body 即应答结果。
+    let answer: serde_json::Value = serde_json::from_str(&open_body).unwrap_or_default();
+    match answer.get("status").and_then(|status| status.as_str()) {
+        Some("answered") => {}
+        _ => {
+            // 用户取消/超时：清理对话框状态，草稿保持原样。
+            let _ = api.call(
+                RuntimeActionId::UiDialog,
+                serde_json::json!({"op":"forget","requestId":request_id})
+                    .to_string()
+                    .as_str(),
+            );
+            return;
+        }
+    }
+    let values = answer
+        .get("answer")
+        .and_then(|answer| answer.get("values"))
+        .and_then(|values| values.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let selected = values
+        .first()
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    match selected.as_str() {
+        "使用增强后的文本" => apply_enhanced_text(api, enhanced),
+        "自定义编辑" => offer_custom_edit(api, request_id, enhanced),
+        _ => {} // 弃用或未知选项：草稿保持原样。
+    }
+}
+
+/// 把增强文本替换进主输入框；原文已在撤销缓存中，Ctrl+Z 可回滚。
+fn apply_enhanced_text(api: &llm::ActionApi, enhanced: &str) {
+    let _ = set_editor_text(api, enhanced);
+}
+
+/// 自定义编辑：以增强文本为初值弹出输入框，提交后写回主输入框。
+fn offer_custom_edit(api: &llm::ActionApi, previous_request_id: String, enhanced: &str) {
+    let _ = api.call(
+        RuntimeActionId::UiDialog,
+        serde_json::json!({"op":"forget","requestId":previous_request_id})
+            .to_string()
+            .as_str(),
+    );
+    let edit_request_id = format!("{previous_request_id}-edit");
+    let edit_payload = serde_json::json!({
+        "op": "open",
+        "requestId": edit_request_id,
+        "ui": {
+            "kind": "input",
+            "question": "调整 AI 增强后的提示词",
+            "initialText": enhanced
+        }
+    })
+    .to_string();
+    let (rc, edit_body) = api.call(RuntimeActionId::UiDialog, &edit_payload);
+    if rc != 0 {
+        apply_enhanced_text(api, enhanced);
+        return;
+    }
+    let answer: serde_json::Value = serde_json::from_str(&edit_body).unwrap_or_default();
+    let _ = api.call(
+        RuntimeActionId::UiDialog,
+        serde_json::json!({"op":"forget","requestId":edit_request_id})
+            .to_string()
+            .as_str(),
+    );
+    if answer.get("status").and_then(|status| status.as_str()) != Some("answered") {
+        return; // 编辑取消：草稿保持原样。
+    }
+    let edited = answer
+        .get("answer")
+        .and_then(|answer| answer.get("values"))
+        .and_then(|values| values.as_array())
+        .and_then(|values| values.first())
+        .and_then(|value| value.as_str())
+        .unwrap_or("")
+        .to_string();
+    if edited.trim().is_empty() {
+        return;
+    }
+    apply_enhanced_text(api, &edited);
 }
 
 /// 状态栏闪现提示（60s 自动清除在 T3.4 面板接线中统一处理）。
@@ -166,8 +301,31 @@ fn flash_status(ctx: &EventContext, text: &str) {
     let _ = ctx.api.call(RuntimeActionId::SetStatus, payload.as_str());
 }
 
-/// 注册快捷键与 Input 事件处理器（FFI 接线在 events.rs）。
-pub fn register(_api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
+/// 注册 F2（增强）与 Ctrl+Z（回滚）快捷键。
+///
+/// Windows 上宿主的 app.suspend 未绑定 Ctrl+Z，扩展可安全占用；
+/// Unix 上宿主会先命中 suspend，Ctrl+Z 回滚仅在 Windows 生效。
+pub fn register(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
+    let Some(register_shortcut) = api.register_shortcut else {
+        // 老宿主无 shortcut 注册槽：F2 不会路由到扩展，功能不可用但不阻断加载。
+        return Ok(());
+    };
+    let rc = register_shortcut(
+        rpi_plugin_sdk::StbStringRef::from_str("f2"),
+        rpi_plugin_sdk::StbStringRef::from_str("Enhance the prompt draft with AI"),
+    );
+    if rc != 0 {
+        return Err(rc);
+    }
+    if cfg!(windows) {
+        let rc = register_shortcut(
+            rpi_plugin_sdk::StbStringRef::from_str("ctrl+z"),
+            rpi_plugin_sdk::StbStringRef::from_str("Undo AI-enhanced prompt text"),
+        );
+        if rc != 0 {
+            return Err(rc);
+        }
+    }
     Ok(())
 }
 
