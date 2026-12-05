@@ -74,6 +74,8 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 摘要 endpoint/API key/API style 从 `~/.rpi/agent/models.json` 中对应 provider 配置读取，不复制到扩展设置，也不会写入日志。请求构造与响应解析按 `api` style 分层适配；当前支持 `openai-completions`，后续可为其他接口增加独立 adapter。
 
+每次摘要的完整提示词和对应摘要/错误成对追加到 `~/.rpi/agent/logs/jianjie-rpi-state-brief.jsonl`（设置 `RPI_CODING_AGENT_DIR` 时写入该 agent 目录下的 `logs/`）。请求记录包含 history、currentPrompt、实际发送的 prompt/requestBody、配置与实际历史轮数、超时/token预算；日志包含用户输入与历史上下文，请按敏感对话数据保管。不记录 API key、请求头或原始 HTTP 响应。
+
 ## 安装
 
 ```bash

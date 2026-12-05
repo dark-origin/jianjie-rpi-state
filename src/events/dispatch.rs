@@ -262,6 +262,11 @@ rpi_plugin_sdk::event_handler! {
             return 0;
         };
         if let Some(arc) = EventContext::global() {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload) {
+                if let Some(prompt) = value.get("prompt").and_then(serde_json::Value::as_str) {
+                    arc.history.push_user(prompt);
+                }
+            }
             let p = payload.as_str();
             crate::brief::on_before_agent_start(arc, p);
         }

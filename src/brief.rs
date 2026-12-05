@@ -8,6 +8,8 @@
 use crate::events::EventContext;
 #[path = "brief/http.rs"]
 mod http;
+#[path = "brief/log.rs"]
+mod log;
 #[path = "brief/panel.rs"]
 mod panel;
 #[path = "brief/response.rs"]
@@ -62,9 +64,10 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
     if prompt.is_empty() {
         return;
     }
-    // 摘要上下文只使用本轮之前的记录；随后保存当前输入供后续轮次使用。
-    let history_block = ctx.history.block(ctx.settings.settings.brief_rounds);
-    ctx.history.push_user(&prompt);
+    // 摘要上下文只使用本轮之前的记录；user 历史由 BeforeAgentStart 分发层统一保存。
+    let history_rounds_requested = ctx.settings.settings.brief_rounds;
+    let history_rounds_included = ctx.history.len().min(history_rounds_requested);
+    let history_block = ctx.history.block(history_rounds_requested);
     if !ctx.settings.settings.brief_enabled {
         return;
     }
@@ -82,6 +85,25 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
     std::thread::spawn(move || {
         let full_prompt = render_brief_prompt(&prompt_template, &history_block, &prompt);
         let result = http::summarize(&provider, &model, timeout_secs, max_tokens, &full_prompt);
+        let log_result = match &result {
+            Ok(summary) => Ok(summary.as_str()),
+            Err(error) => Err(error.as_str()),
+        };
+        if let Err(error) = log::write_pair(
+            &format!("seq-{seq}"),
+            &provider,
+            &model,
+            history_rounds_requested,
+            history_rounds_included,
+            &history_block,
+            &prompt,
+            &full_prompt,
+            timeout_secs,
+            max_tokens,
+            log_result,
+        ) {
+            notify_brief_error(&ctx_for_worker.api, &format!("写入摘要日志失败：{error}"));
+        }
         if ctx_for_worker.seq.load(Ordering::SeqCst) != seq {
             return; // 新提交已开始，旧结果不再显示。
         }

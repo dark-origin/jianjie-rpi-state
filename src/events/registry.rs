@@ -244,6 +244,7 @@ mod tests {
     #[test]
     fn message_end_updates_store_and_history() {
         let c = ctx();
+        c.history.push_user("hello");
         let msg = serde_json::json!({
             "kind": "assistant",
             "content": [{"type": "text", "text": "hi"}],
@@ -254,13 +255,14 @@ mod tests {
         let s = c.store.lock().unwrap();
         assert_eq!(s.input_tokens, 10);
         drop(s);
-        assert_eq!(c.history.block(3), "助手：hi");
+        assert_eq!(c.history.block(3), "用户：hello\n\n助手：hi");
     }
 
     #[test]
     fn after_provider_response_carries_usage() {
         // 数据源实测：AfterProviderResponse payload 用 role 而非 kind。
         let c = ctx();
+        c.history.push_user("question");
         // 速度分母 = 消息流式跨度（turn_start），先开消息。
         assert!(on_event(
             &c,
@@ -284,7 +286,7 @@ mod tests {
         assert!(s.last_speed.is_some());
         assert!(s.last_turn_tokens > 0);
         drop(s);
-        assert_eq!(c.history.block(3), "助手：ok");
+        assert_eq!(c.history.block(3), "用户：question\n\n助手：ok");
     }
 
     #[test]

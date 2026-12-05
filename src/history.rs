@@ -78,19 +78,21 @@ impl History {
         let Ok(mut rounds) = self.rounds.lock() else {
             return;
         };
-        if let Some(round) = rounds
-            .iter_mut()
-            .rev()
-            .find(|round| round.assistant.is_none())
-        {
-            round.assistant = Some(text);
-        } else if rounds.last().and_then(|round| round.assistant.as_deref()) != Some(text.as_str())
-        {
-            // 同一回复可能同时由 MessageEnd 和 AfterProviderResponse 广播。
-            rounds.push(ConversationRound {
-                user: None,
-                assistant: Some(text),
-            });
+        let Some(round) = rounds.iter_mut().rev().find(|round| round.user.is_some()) else {
+            // 扩展加载前的 assistant 回复没有对应 user 输入，不纳入对话历史。
+            return;
+        };
+        match round.assistant.as_mut() {
+            None => round.assistant = Some(text),
+            Some(existing) if existing == &text || existing.contains(&text) => {
+                // MessageEnd 与 AfterProviderResponse 可能广播同一回复；
+                // 已完整包含的内容不重复追加。
+            }
+            Some(existing) => {
+                existing.push_str("\n\n");
+                existing.push_str(&text);
+                *existing = truncate_message(existing);
+            }
         }
         trim_rounds(&mut rounds);
     }
@@ -179,11 +181,24 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_adjacent_assistant_event_is_ignored() {
+    fn assistant_events_merge_into_their_user_turn_and_deduplicate() {
         let history = History::default();
-        history.push_assistant("same reply");
-        history.push_assistant("same reply");
+        history.push_user("user request");
+        history.push_assistant("assistant part one");
+        history.push_assistant("assistant part one");
+        history.push_assistant("assistant part two");
         assert_eq!(history.len(), 1);
+        assert_eq!(
+            history.block(3),
+            "用户：user request\n\n助手：assistant part one\n\nassistant part two"
+        );
+    }
+
+    #[test]
+    fn assistant_events_without_a_user_turn_are_not_added() {
+        let history = History::default();
+        history.push_assistant("old assistant reply");
+        assert!(history.is_empty());
     }
 
     #[test]
