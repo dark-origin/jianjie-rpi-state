@@ -1,5 +1,4 @@
 .rpi/.resource-lease
 .rpi/extensions/.dev/*
 target/*
-target-ra/*
 .zed/settings.json
