@@ -10,7 +10,6 @@
 pub mod brief;
 pub mod enhance;
 pub mod events;
-pub mod git;
 pub mod history;
 pub mod host;
 pub mod mentions;
