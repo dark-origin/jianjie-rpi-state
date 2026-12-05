@@ -74,8 +74,9 @@ fn ac22_brief_clamped() {
 #[test]
 fn ac22_brief_template_rules() {
     let p = brief_prompt("历史", "需求");
-    assert!(p.contains("不解答"));
-    assert!(p.contains("【待补充】"));
+    assert!(p.contains("只描述需求，不解答"));
+    assert!(p.contains("<Histories>"));
+    assert!(p.contains("<Prompt>"));
 }
 
 // ---- FR-3 enhance ----

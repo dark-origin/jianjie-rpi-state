@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 /// 默认摘要提示词模板；支持 `{{history}}`、`{{prompt}}` 占位符。
-pub const DEFAULT_BRIEF_PROMPT: &str = "Role: 需求澄清助手\n\n输入：<历史>（此前数轮对话）与 <本次输入>（用户最新一次输入）。\n任务：把最新输入改写成一段清晰、完整的需求描述，用于提醒用户刚才提出的是什么需求。\n\nConstraints:\n- 以最新输入为核心，补充历史中的相关背景与既有约束。\n- 补全模糊指代，明确目标与范围。\n- 不解答需求，不给出方案或步骤。\n- 不寒暄，不复述提示词，不使用标题、列表或代码块。\n- 信息缺失时写【待补充】，不编造。\n- 只输出一段纯文本，使用用户视角的陈述句。\n\n<历史>\n{{history}}\n</历史>\n\n<本次输入>\n{{prompt}}\n</本次输入>";
+pub const DEFAULT_BRIEF_PROMPT: &str = "<Role>需求摘要助手</Role>\n\n<Profile>\n- 职责：结合历史对话与最新输入，生成需求摘要。\n</Profile>\n\n<Goal>\n输出一段需求摘要。摘要反映用户结合上下文后的真实诉求。\n</Goal>\n\n<Constraints>\n- 以最新输入为核心，结合历史补全背景与指代。\n- 只描述需求，不解答，不给方案或步骤。\n- 纯文本，用户视角陈述句，不分点，不加标题。\n- 不超过150字。\n</Constraints>\n\n<Workflow>\n1. 提取最新输入的核心诉求。\n2. 结合历史补全背景与指代。\n3. 输出摘要。\n</Workflow>\n\n<Input>\n<Histories>\n{{history}}\n</Histories>\n<Prompt>\n{{prompt}}\n</Prompt>\n</Input>";
 
 /// 各功能独立开关与参数（原 Settings，全部来自 JSON 配置）。
 #[derive(Debug, Clone)]

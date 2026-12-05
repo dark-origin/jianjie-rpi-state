@@ -111,10 +111,10 @@ impl History {
         let mut messages = Vec::new();
         for round in &rounds_data[start..] {
             if let Some(user) = &round.user {
-                messages.push(format!("用户：{user}"));
+                messages.push(format!("<user>{user}</user>"));
             }
             if let Some(assistant) = &round.assistant {
-                messages.push(format!("助手：{assistant}"));
+                messages.push(format!("<assistant>{assistant}</assistant>"));
             }
         }
         truncate_block(&messages.join("\n\n"))
@@ -203,7 +203,10 @@ mod tests {
         history.push_assistant("回复一");
         history.push_user("需求二");
         history.push_assistant("回复二");
-        assert_eq!(history.block(1), "用户：需求二\n\n助手：回复二");
+        assert_eq!(
+            history.block(1),
+            "<user>需求二</user>\n\n<assistant>回复二</assistant>"
+        );
     }
 
     #[test]
@@ -212,7 +215,10 @@ mod tests {
         history.push_user("先问");
         history.push_user("后问");
         history.push_assistant("回答");
-        assert_eq!(history.block(2), "用户：先问\n\n用户：后问\n\n助手：回答");
+        assert_eq!(
+            history.block(2),
+            "<user>先问</user>\n\n<user>后问</user>\n\n<assistant>回答</assistant>"
+        );
     }
 
     #[test]
@@ -237,7 +243,7 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(
             history.block(3),
-            "用户：user request\n\n助手：assistant part one\n\nassistant part two"
+            "<user>user request</user>\n\n<assistant>assistant part one\n\nassistant part two</assistant>"
         );
     }
 
@@ -278,7 +284,7 @@ mod tests {
         assert_eq!(history.len(), 2);
         assert_eq!(
             history.block(5),
-            "用户：r1\n\n助手：ra1\n\n用户：r2\n\n助手：ra2"
+            "<user>r1</user>\n\n<assistant>ra1</assistant>\n\n<user>r2</user>\n\n<assistant>ra2</assistant>"
         );
     }
 

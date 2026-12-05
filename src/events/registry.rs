@@ -269,7 +269,10 @@ mod tests {
         let s = c.store.lock().unwrap();
         assert_eq!(s.input_tokens, 10);
         drop(s);
-        assert_eq!(c.history.block(3), "用户：hello\n\n助手：hi");
+        assert_eq!(
+            c.history.block(3),
+            "<user>hello</user>\n\n<assistant>hi</assistant>"
+        );
     }
 
     #[test]
@@ -300,7 +303,10 @@ mod tests {
         assert!(s.last_speed.is_some());
         assert!(s.last_turn_tokens > 0);
         drop(s);
-        assert_eq!(c.history.block(3), "用户：question\n\n助手：ok");
+        assert_eq!(
+            c.history.block(3),
+            "<user>question</user>\n\n<assistant>ok</assistant>"
+        );
     }
 
     #[test]

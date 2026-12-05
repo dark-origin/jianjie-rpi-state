@@ -211,7 +211,7 @@ mod tests {
     #[test]
     fn prompt_template_contains_inputs() {
         let p = brief_prompt("历史A", "需求B");
-        assert!(p.contains("需求澄清助手"));
+        assert!(p.contains("需求摘要助手"));
         assert!(p.contains("历史A"));
         assert!(p.contains("需求B"));
         assert!(!p.contains("{{max_chars}}"));
