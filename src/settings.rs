@@ -50,6 +50,12 @@ pub struct Settings {
     pub enhance_rounds: usize,
     /// enhance 触发键（默认 f2）。
     pub enhance_key: String,
+    /// enhance HTTP provider id（models.json，默认 magpie）。
+    pub enhance_provider: String,
+    /// enhance HTTP model id（models.json，默认 group/free）。
+    pub enhance_model: String,
+    /// enhance 输出 token 上限（默认 8192）。
+    pub enhance_max_tokens: u64,
     /// 可配置 enhance 提示词模板；占位符见 [`DEFAULT_ENHANCE_PROMPT`]。
     pub enhance_prompt: String,
     /// enhance 审计日志开关（默认 true）。
@@ -79,6 +85,9 @@ impl Default for Settings {
             enhance_enabled: true,
             enhance_rounds: 5,
             enhance_key: "f2".into(),
+            enhance_provider: "magpie".into(),
+            enhance_model: "group/free".into(),
+            enhance_max_tokens: 8192,
             enhance_prompt: DEFAULT_ENHANCE_PROMPT.to_owned(),
             enhance_log_enabled: true,
             enhance_log_keep_pairs: 5,
@@ -128,6 +137,9 @@ impl Settings {
             s.enhance_enabled = bool_of(e, "enabled", s.enhance_enabled);
             s.enhance_rounds = num_of(e, "rounds", s.enhance_rounds as u64) as usize;
             s.enhance_key = str_of(e, "key", &s.enhance_key);
+            s.enhance_provider = str_of(e, "provider", &s.enhance_provider);
+            s.enhance_model = str_of(e, "model", &s.enhance_model);
+            s.enhance_max_tokens = num_of(e, "maxTokens", s.enhance_max_tokens).clamp(256, 32_768);
             s.enhance_prompt = str_of(e, "prompt", &s.enhance_prompt);
             if let Some(log) = e.get("log").and_then(|x| x.as_object()) {
                 s.enhance_log_enabled = bool_of(log, "enabled", s.enhance_log_enabled);
@@ -308,6 +320,9 @@ mod tests {
         assert!(s.enhance_enabled == d.enhance_enabled);
         assert_eq!(s.enhance_rounds, d.enhance_rounds);
         assert_eq!(s.enhance_key, d.enhance_key);
+        assert_eq!(s.enhance_provider, d.enhance_provider);
+        assert_eq!(s.enhance_model, d.enhance_model);
+        assert_eq!(s.enhance_max_tokens, d.enhance_max_tokens);
         assert_eq!(s.enhance_prompt, d.enhance_prompt);
         assert!(s.enhance_log_enabled == d.enhance_log_enabled);
         assert_eq!(s.enhance_log_keep_pairs, d.enhance_log_keep_pairs);

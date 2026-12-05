@@ -71,7 +71,15 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
       "log": { "enabled": true, "keepPairs": 5 },
       "prompt": "<Role>需求摘要助手</Role>\n\n<Profile>\n- 职责：结合历史对话与最新输入，生成需求摘要。\n</Profile>\n\n<Goal>\n输出一段需求摘要。摘要反映用户结合上下文后的真实诉求。\n</Goal>\n\n<Constraints>\n- 以最新输入为核心，结合历史补全背景与指代。\n- 只描述需求，不解答，不给方案或步骤。\n- 纯文本，用户视角陈述句，不分点，不加标题。\n- 不超过150字。\n</Constraints>\n\n<Workflow>\n1. 提取最新输入的核心诉求。\n2. 结合历史补全背景与指代。\n3. 输出摘要。\n</Workflow>\n\n<Input>\n<Histories>\n{{history}}\n</Histories>\n<Prompt>\n{{prompt}}\n</Prompt>\n</Input>"
     },
-    "enhance": { "enabled": true, "rounds": 5, "key": "f2", "log": { "enabled": true, "keepPairs": 5 } },
+    "enhance": {
+      "enabled": true,
+      "provider": "magpie",
+      "model": "group/free",
+      "maxTokens": 8192,
+      "rounds": 5,
+      "key": "f2",
+      "log": { "enabled": true, "keepPairs": 5 }
+    },
     "llm": { "timeoutSecs": 120 }
   }
 }
@@ -84,6 +92,8 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 **审计日志**：摘要与增强各自的 `log.enabled`（默认 true）控制是否写入成对 JSONL 日志，`log.keepPairs`（默认 5）控制文件中保留的最近成对记录数（1 对 = request + response）。摘要日志：`~/.rpi/agent/logs/jianjie-rpi-state-brief.jsonl`；增强日志：`~/.rpi/agent/logs/jianjie-rpi-state-enhance.jsonl`。请求记录包含 history、currentPrompt、实际发送的 prompt/requestBody、配置与实际历史轮数、超时/token预算；日志包含用户输入与历史上下文，请按敏感对话数据保管。不记录 API key、请求头或原始 HTTP 响应。
 
 `enhance.prompt`：F2 增强的提示词模板（XML），支持 `{{history}}`、`{{draft}}` 占位符；`enhance.rounds`（默认 5）控制增强结合的历史轮数。
+
+**模型配置按功能独立**：摘要用 `brief.provider`/`brief.model`/`brief.maxTokens`，增强用 `enhance.provider`/`enhance.model`/`enhance.maxTokens`，两者可分别指向不同 provider/模型（默认均为 `magpie` / `group/free`）。超时由 `llm.timeoutSecs` 统一控制。
 
 ## 安装
 

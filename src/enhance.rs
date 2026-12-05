@@ -137,9 +137,9 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
     let history_rounds_included = ctx.history.len().min(history_rounds_requested);
     let timeout_secs = ctx.settings.settings.llm_timeout_secs;
     flash_status(&ctx, "✎ enhancing…");
-    let provider = ctx.settings.settings.brief_provider.clone();
-    let model = ctx.settings.settings.brief_model.clone();
-    let max_tokens = ctx.settings.settings.brief_max_tokens;
+    let provider = ctx.settings.settings.enhance_provider.clone();
+    let model = ctx.settings.settings.enhance_model.clone();
+    let max_tokens = ctx.settings.settings.enhance_max_tokens;
     let prompt_template = ctx.settings.settings.enhance_prompt.clone();
     let log_config = crate::logger::LogConfig {
         enabled: ctx.settings.settings.enhance_log_enabled,
