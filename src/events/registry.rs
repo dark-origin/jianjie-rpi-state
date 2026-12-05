@@ -139,9 +139,23 @@ pub fn register(api: &rpi_plugin_sdk::PluginApi, ctx: &Arc<EventContext>) -> Res
     Ok(())
 }
 
-/// 宿主 begin_shutdown（reload/卸载前）：置停定时线程。
+/// 宿主 begin_shutdown（reload/卸载前）：置停定时线程并保底写历史缓存。
+///
+/// 此阶段宿主 runtime action 已 stale，只能做本地文件操作。
 pub(super) extern "C" fn begin_shutdown(_owner: *mut std::ffi::c_void) {
     SHUTDOWN_FLAG.store(true, std::sync::atomic::Ordering::SeqCst);
+    if let Some(ctx) = EventContext::global() {
+        if ctx.settings.settings.persist_history {
+            let rounds = ctx.history.snapshot(ctx.settings.settings.brief_rounds);
+            if !rounds.is_empty() {
+                if let Err(error) =
+                    crate::brief::persist_save(&rounds, ctx.settings.settings.brief_rounds)
+                {
+                    eprintln!("[jianjie-rpi-state] 写摘要历史缓存失败: {error}");
+                }
+            }
+        }
+    }
 }
 
 /// 宿主 finish_shutdown：join 定时线程（skill：返回 0 才允许卸载库）。

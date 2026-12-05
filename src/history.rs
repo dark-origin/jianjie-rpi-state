@@ -130,6 +130,53 @@ impl History {
     }
 }
 
+/// 一轮对话的公开快照（用于持久化缓存）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundSnapshot {
+    pub user: String,
+    pub assistant: String,
+}
+
+impl History {
+    /// 导出最近 `max_rounds` 个完整轮次（仅含 user 与 assistant 均存在的轮次）。
+    pub fn snapshot(&self, max_rounds: usize) -> Vec<RoundSnapshot> {
+        let Ok(rounds) = self.rounds.lock() else {
+            return Vec::new();
+        };
+        rounds
+            .iter()
+            .rev()
+            .filter_map(|round| {
+                let (Some(user), Some(assistant)) = (&round.user, &round.assistant) else {
+                    return None;
+                };
+                Some(RoundSnapshot {
+                    user: user.clone(),
+                    assistant: assistant.clone(),
+                })
+            })
+            .take(max_rounds)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect()
+    }
+
+    /// 从持久化缓存回填轮次；清空现有内容后按顺序插入。
+    pub fn restore_rounds(&self, snapshots: &[RoundSnapshot]) {
+        let Ok(mut rounds) = self.rounds.lock() else {
+            return;
+        };
+        rounds.clear();
+        for snapshot in snapshots {
+            rounds.push(ConversationRound {
+                user: Some(snapshot.user.clone()),
+                assistant: Some(snapshot.assistant.clone()),
+            });
+        }
+    }
+}
+
 fn trim_rounds(rounds: &mut Vec<ConversationRound>) {
     if rounds.len() > MAX_ROUNDS {
         let drop = rounds.len() - MAX_ROUNDS;
@@ -199,6 +246,40 @@ mod tests {
         let history = History::default();
         history.push_assistant("old assistant reply");
         assert!(history.is_empty());
+    }
+
+    #[test]
+    fn snapshot_exports_only_complete_rounds_in_order() {
+        let history = History::default();
+        history.push_user("u1");
+        history.push_assistant("a1");
+        history.push_user("u2");
+        let snapshot = history.snapshot(5);
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].user, "u1");
+        assert_eq!(snapshot[0].assistant, "a1");
+    }
+
+    #[test]
+    fn restore_rounds_replaces_current_history() {
+        let history = History::default();
+        history.push_user("old");
+        history.push_assistant("old reply");
+        history.restore_rounds(&[
+            RoundSnapshot {
+                user: "r1".into(),
+                assistant: "ra1".into(),
+            },
+            RoundSnapshot {
+                user: "r2".into(),
+                assistant: "ra2".into(),
+            },
+        ]);
+        assert_eq!(history.len(), 2);
+        assert_eq!(
+            history.block(5),
+            "用户：r1\n\n助手：ra1\n\n用户：r2\n\n助手：ra2"
+        );
     }
 
     #[test]

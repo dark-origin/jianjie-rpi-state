@@ -6,12 +6,15 @@
 //! to_owned），统一用 `format!("{}", x)` / `Cow` 等间接写法表达同等语义。
 
 use crate::events::EventContext;
+use crate::history;
 #[path = "brief/http.rs"]
 mod http;
 #[path = "brief/log.rs"]
 mod log;
 #[path = "brief/panel.rs"]
 mod panel;
+#[path = "brief/persist.rs"]
+mod persist;
 #[path = "brief/response.rs"]
 mod response;
 use std::sync::atomic::Ordering;
@@ -122,6 +125,20 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
                                 ),
                         );
                     }
+                    if ctx_for_worker.settings.settings.persist_history {
+                        let rounds = ctx_for_worker
+                            .history
+                            .snapshot(ctx_for_worker.settings.settings.brief_rounds);
+                        if let Err(error) = crate::brief::persist_save(
+                            &rounds,
+                            ctx_for_worker.settings.settings.brief_rounds,
+                        ) {
+                            notify_brief_error(
+                                &ctx_for_worker.api,
+                                &format!("写入摘要历史缓存失败：{error}"),
+                            );
+                        }
+                    }
                 } else {
                     show_brief_failure(&ctx_for_worker, seq, "模型返回了空内容");
                 }
@@ -148,6 +165,21 @@ fn show_brief_failure(ctx: &EventContext, seq: u64, error: &str) {
 fn notify_brief_error(api: &crate::host::action::ActionApi, message: &str) {
     let payload = serde_json::json!({"message": message, "notifyType": "error"}).to_string();
     let _ = api.call(rpi_plugin_sdk::RuntimeActionId::UiNotify, payload.as_str());
+}
+
+/// 写入摘要历史缓存（persistHistory 开启时每轮滚动更新）。
+pub fn persist_save(rounds: &[history::RoundSnapshot], max_rounds: usize) -> Result<(), String> {
+    persist::save_rounds(rounds, max_rounds)
+}
+
+/// 读取摘要历史缓存。
+pub fn persist_load() -> Result<Vec<history::RoundSnapshot>, String> {
+    persist::load_rounds()
+}
+
+/// 消费摘要历史缓存（回填后删除文件）。
+pub fn persist_consume() -> Result<(), String> {
+    persist::consume()
 }
 
 /// 处理摘要显示超时；过期面板被隐藏，状态栏 SetStatus 不受影响。

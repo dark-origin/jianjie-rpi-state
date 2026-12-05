@@ -24,6 +24,8 @@ pub struct Settings {
     pub brief_rounds: usize,
     /// 摘要自动清除毫秒数（FR-2.3.2，默认 60_000）。
     pub brief_clear_ms: u64,
+    /// reload/重启后是否从缓存文件恢复摘要历史（默认 true）。
+    pub persist_history: bool,
     /// 摘要 HTTP provider id（models.json，默认 magpie）。
     pub brief_provider: String,
     /// 摘要 HTTP model id（models.json，默认 group/free）。
@@ -54,6 +56,7 @@ impl Default for Settings {
             brief_enabled: true,
             brief_rounds: 3,
             brief_clear_ms: 60_000,
+            persist_history: true,
             brief_provider: "magpie".into(),
             brief_model: "group/free".into(),
             brief_timeout_secs: 30,
@@ -92,6 +95,7 @@ impl Settings {
             s.brief_enabled = bool_of(b, "enabled", s.brief_enabled);
             s.brief_rounds = num_of(b, "rounds", s.brief_rounds as u64) as usize;
             s.brief_clear_ms = num_of(b, "clearMs", s.brief_clear_ms);
+            s.persist_history = bool_of(b, "persistHistory", s.persist_history);
             s.brief_provider = str_of(b, "provider", &s.brief_provider);
             s.brief_model = str_of(b, "model", &s.brief_model);
             s.brief_timeout_secs = num_of(b, "timeoutSecs", s.brief_timeout_secs).clamp(5, 180);
@@ -267,6 +271,7 @@ mod tests {
         assert!(s.brief_enabled == d.brief_enabled);
         assert_eq!(s.brief_rounds, d.brief_rounds);
         assert_eq!(s.brief_clear_ms, d.brief_clear_ms);
+        assert!(s.persist_history == d.persist_history);
         assert_eq!(s.brief_provider, d.brief_provider);
         assert_eq!(s.brief_model, d.brief_model);
         assert_eq!(s.brief_timeout_secs, d.brief_timeout_secs);

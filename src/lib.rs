@@ -77,6 +77,21 @@ fn register_all(api: &rpi_plugin_sdk::PluginApi) -> Result<(), i32> {
     brief::register(api)?;
     enhance::register(api)?;
     mentions::register(api)?;
+    // persistHistory：注册期从缓存文件恢复 reload 前的摘要历史，并消费该文件。
+    if ctx.settings.settings.persist_history {
+        match crate::brief::persist_load() {
+            Ok(rounds) if !rounds.is_empty() => {
+                ctx.history.restore_rounds(&rounds);
+                if let Err(error) = crate::brief::persist_consume() {
+                    eprintln!("[jianjie-rpi-state] 清理摘要历史缓存失败: {error}");
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("[jianjie-rpi-state] 读取摘要历史缓存失败: {error}");
+            }
+        }
+    }
     // 插槽 Demo：/slots 命令（失败不阻断其他能力）。
     let _ = slots::register(api);
     Ok(())
