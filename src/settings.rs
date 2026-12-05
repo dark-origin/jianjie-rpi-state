@@ -11,6 +11,9 @@ use std::sync::Mutex;
 /// 默认摘要提示词模板；支持 `{{history}}`、`{{prompt}}` 占位符。
 pub const DEFAULT_BRIEF_PROMPT: &str = "<Role>需求摘要助手</Role>\n\n<Profile>\n- 职责：结合历史对话与最新输入，生成需求摘要。\n</Profile>\n\n<Goal>\n输出一段需求摘要。摘要反映用户结合上下文后的真实诉求。\n</Goal>\n\n<Constraints>\n- 以最新输入为核心，结合历史补全背景与指代。\n- 只描述需求，不解答，不给方案或步骤。\n- 纯文本，用户视角陈述句，不分点，不加标题。\n- 不超过150字。\n</Constraints>\n\n<Workflow>\n1. 提取最新输入的核心诉求。\n2. 结合历史补全背景与指代。\n3. 输出摘要。\n</Workflow>\n\n<Input>\n<Histories>\n{{history}}\n</Histories>\n<Prompt>\n{{prompt}}\n</Prompt>\n</Input>";
 
+/// 默认 enhance 提示词模板；支持 `{{history}}`、`{{draft}}` 占位符。
+pub const DEFAULT_ENHANCE_PROMPT: &str = "<Role>提示词优化助手</Role>\n\n<Task>把用户的简单需求增强为结构化提示词。保留原始意图，补全模糊信息。不给出解决方案，不执行任务。</Task>\n\n<Workflow>\n从历史对话提取仍然生效的约束、术语与既有结论；\n补全缺失的任务目标、输出要求与任务约束；\n删除冗余、矛盾与无关内容；\n不确定或缺失的信息写【待补充】，不编造。\n</Workflow>\n\n<OutputFormat>\n用 Markdown 输出，包含四个二级标题，顺序固定，不输出其他章节：\n## 任务目标\n## 输出要求\n## 任务约束\n## 注意事项\n</OutputFormat>\n\n<Histories>\n{{history}}\n</Histories>\n\n<Draft>\n{{draft}}\n</Draft>\n\n只输出 Markdown 正文，四个标题必须齐全且顺序不变。";
+
 /// 各功能独立开关与参数（原 Settings，全部来自 JSON 配置）。
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -23,7 +26,6 @@ pub struct Settings {
     /// brief 结合的历史轮数（FR-2.2.1，默认 3）。
     pub brief_rounds: usize,
     /// 摘要自动清除毫秒数（FR-2.3.2，默认 60_000）。
-    pub brief_clear_ms: u64,
     /// reload/重启后是否从缓存文件恢复摘要历史（默认 true）。
     pub persist_history: bool,
     /// 摘要 HTTP provider id（models.json，默认 magpie）。
@@ -38,12 +40,22 @@ pub struct Settings {
     pub brief_max_chars: usize,
     /// 可配置摘要提示词模板；占位符见 [`DEFAULT_BRIEF_PROMPT`]。
     pub brief_prompt: String,
+    /// 摘要审计日志开关（默认 true）。
+    pub brief_log_enabled: bool,
+    /// 摘要审计日志保留的对数（默认 5）。
+    pub brief_log_keep_pairs: usize,
     /// 提示词增强（FR-3）启用。
     pub enhance_enabled: bool,
-    /// enhance 结合的历史轮数（FR-3.2.2，默认 4）。
+    /// enhance 结合的历史轮数（默认 5）。
     pub enhance_rounds: usize,
     /// enhance 触发键（默认 f2）。
     pub enhance_key: String,
+    /// 可配置 enhance 提示词模板；占位符见 [`DEFAULT_ENHANCE_PROMPT`]。
+    pub enhance_prompt: String,
+    /// enhance 审计日志开关（默认 true）。
+    pub enhance_log_enabled: bool,
+    /// enhance 审计日志保留的对数（默认 5）。
+    pub enhance_log_keep_pairs: usize,
     /// 模型调用超时秒数（FR-2.2.1，默认 120）。
     pub llm_timeout_secs: u64,
 }
@@ -55,7 +67,6 @@ impl Default for Settings {
             segments: String::new(),
             brief_enabled: true,
             brief_rounds: 3,
-            brief_clear_ms: 60_000,
             persist_history: true,
             brief_provider: "magpie".into(),
             brief_model: "group/free".into(),
@@ -63,9 +74,14 @@ impl Default for Settings {
             brief_max_tokens: 8192,
             brief_max_chars: 150,
             brief_prompt: DEFAULT_BRIEF_PROMPT.to_owned(),
+            brief_log_enabled: true,
+            brief_log_keep_pairs: 5,
             enhance_enabled: true,
-            enhance_rounds: 4,
+            enhance_rounds: 5,
             enhance_key: "f2".into(),
+            enhance_prompt: DEFAULT_ENHANCE_PROMPT.to_owned(),
+            enhance_log_enabled: true,
+            enhance_log_keep_pairs: 5,
             llm_timeout_secs: 120,
         }
     }
@@ -94,7 +110,6 @@ impl Settings {
         if let Some(b) = v.get("brief").and_then(|x| x.as_object()) {
             s.brief_enabled = bool_of(b, "enabled", s.brief_enabled);
             s.brief_rounds = num_of(b, "rounds", s.brief_rounds as u64) as usize;
-            s.brief_clear_ms = num_of(b, "clearMs", s.brief_clear_ms);
             s.persist_history = bool_of(b, "persistHistory", s.persist_history);
             s.brief_provider = str_of(b, "provider", &s.brief_provider);
             s.brief_model = str_of(b, "model", &s.brief_model);
@@ -103,11 +118,22 @@ impl Settings {
             s.brief_max_chars =
                 num_of(b, "maxChars", s.brief_max_chars as u64).clamp(1, 2_000) as usize;
             s.brief_prompt = str_of(b, "prompt", &s.brief_prompt);
+            if let Some(log) = b.get("log").and_then(|x| x.as_object()) {
+                s.brief_log_enabled = bool_of(log, "enabled", s.brief_log_enabled);
+                s.brief_log_keep_pairs =
+                    num_of(log, "keepPairs", s.brief_log_keep_pairs as u64).clamp(1, 1000) as usize;
+            }
         }
         if let Some(e) = v.get("enhance").and_then(|x| x.as_object()) {
             s.enhance_enabled = bool_of(e, "enabled", s.enhance_enabled);
             s.enhance_rounds = num_of(e, "rounds", s.enhance_rounds as u64) as usize;
             s.enhance_key = str_of(e, "key", &s.enhance_key);
+            s.enhance_prompt = str_of(e, "prompt", &s.enhance_prompt);
+            if let Some(log) = e.get("log").and_then(|x| x.as_object()) {
+                s.enhance_log_enabled = bool_of(log, "enabled", s.enhance_log_enabled);
+                s.enhance_log_keep_pairs = num_of(log, "keepPairs", s.enhance_log_keep_pairs as u64)
+                    .clamp(1, 1000) as usize;
+            }
         }
         if let Some(l) = v.get("llm").and_then(|x| x.as_object()) {
             s.llm_timeout_secs = num_of(l, "timeoutSecs", s.llm_timeout_secs);
@@ -270,7 +296,6 @@ mod tests {
         assert_eq!(s.segments, d.segments);
         assert!(s.brief_enabled == d.brief_enabled);
         assert_eq!(s.brief_rounds, d.brief_rounds);
-        assert_eq!(s.brief_clear_ms, d.brief_clear_ms);
         assert!(s.persist_history == d.persist_history);
         assert_eq!(s.brief_provider, d.brief_provider);
         assert_eq!(s.brief_model, d.brief_model);
@@ -278,10 +303,36 @@ mod tests {
         assert_eq!(s.brief_max_tokens, d.brief_max_tokens);
         assert_eq!(s.brief_max_chars, d.brief_max_chars);
         assert_eq!(s.brief_prompt, d.brief_prompt);
+        assert!(s.brief_log_enabled == d.brief_log_enabled);
+        assert_eq!(s.brief_log_keep_pairs, d.brief_log_keep_pairs);
         assert!(s.enhance_enabled == d.enhance_enabled);
         assert_eq!(s.enhance_rounds, d.enhance_rounds);
         assert_eq!(s.enhance_key, d.enhance_key);
+        assert_eq!(s.enhance_prompt, d.enhance_prompt);
+        assert!(s.enhance_log_enabled == d.enhance_log_enabled);
+        assert_eq!(s.enhance_log_keep_pairs, d.enhance_log_keep_pairs);
         assert_eq!(s.llm_timeout_secs, d.llm_timeout_secs);
+    }
+
+    #[test]
+    fn log_config_is_parseable_and_bounded() {
+        let v = serde_json::json!({
+            "brief": {"log": {"enabled": false, "keepPairs": 900}},
+            "enhance": {"log": {"enabled": false, "keepPairs": 0}}
+        });
+        let s = Settings::from_json(&v);
+        assert!(!s.brief_log_enabled);
+        assert_eq!(s.brief_log_keep_pairs, 900);
+        assert!(!s.enhance_log_enabled);
+        assert_eq!(s.enhance_log_keep_pairs, 1);
+    }
+
+    #[test]
+    fn enhance_prompt_is_configurable() {
+        let s = Settings::from_json(&serde_json::json!({
+            "enhance": {"prompt": "自定义 {{history}} / {{draft}}"}
+        }));
+        assert_eq!(s.enhance_prompt, "自定义 {{history}} / {{draft}}");
     }
 }
 
@@ -291,7 +342,7 @@ pub struct ExtensionContext {
     pub settings: Settings,
     /// 状态栏当前文本。
     pub status_text: Mutex<String>,
-    /// 摘要当前文本（brief.rs 写出，brief_until 过期后定时线程恢复）。
+    /// 摘要当前文本（brief.rs 写出；摘要常驻，仅被新摘要覆盖）。
     pub brief_text: Mutex<String>,
     /// 面板能力可用（遗留标志，恒 false：SetStatus 通道）。
     pub panel_available: AtomicBool,

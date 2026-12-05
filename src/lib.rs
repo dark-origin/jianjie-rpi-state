@@ -12,6 +12,7 @@ pub mod enhance;
 pub mod events;
 pub mod history;
 pub mod host;
+pub mod logger;
 pub mod mentions;
 pub mod settings;
 pub mod slots;

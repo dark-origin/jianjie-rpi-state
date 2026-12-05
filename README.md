@@ -40,7 +40,7 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 ### 提示词增强（enhance，默认开启）
 
-输入框有草稿时按 **F2**：后台结合最近 4 轮历史调用模型增强草稿，完成后弹出选择框：
+输入框有草稿时按 **F2**：后台结合最近 5 轮历史（`enhance.rounds` 可配）调用模型增强草稿，完成后弹出选择框：
 
 - **使用增强后的文本**：替换输入框内容；
 - **弃用增强后的文本**：保留原草稿；
@@ -67,11 +67,11 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
       "timeoutSecs": 30,
       "maxTokens": 8192,
       "maxChars": 150,
-      "clearMs": 60000,
       "persistHistory": true,
+      "log": { "enabled": true, "keepPairs": 5 },
       "prompt": "<Role>需求摘要助手</Role>\n\n<Profile>\n- 职责：结合历史对话与最新输入，生成需求摘要。\n</Profile>\n\n<Goal>\n输出一段需求摘要。摘要反映用户结合上下文后的真实诉求。\n</Goal>\n\n<Constraints>\n- 以最新输入为核心，结合历史补全背景与指代。\n- 只描述需求，不解答，不给方案或步骤。\n- 纯文本，用户视角陈述句，不分点，不加标题。\n- 不超过150字。\n</Constraints>\n\n<Workflow>\n1. 提取最新输入的核心诉求。\n2. 结合历史补全背景与指代。\n3. 输出摘要。\n</Workflow>\n\n<Input>\n<Histories>\n{{history}}\n</Histories>\n<Prompt>\n{{prompt}}\n</Prompt>\n</Input>"
     },
-    "enhance": { "enabled": true, "rounds": 4, "key": "f2" },
+    "enhance": { "enabled": true, "rounds": 5, "key": "f2", "log": { "enabled": true, "keepPairs": 5 } },
     "llm": { "timeoutSecs": 120 }
   }
 }
@@ -81,7 +81,9 @@ rpi 原生扩展：omp 风格会话状态栏 + 任务摘要 + 提示词增强。
 
 `persistHistory`（默认 true）：开启后每轮摘要会把最近对话轮次写入 `~/.rpi/agent/cache/jianjie-rpi-state/history.jsonl`；reload 或进程重启后新实例自动读取该文件恢复历史并删除文件。关闭则不落盘，reload 后摘要历史从零累积。缓存文件包含用户对话原文，请按敏感数据保管。
 
-每次摘要的完整提示词和对应摘要/错误成对追加到 `~/.rpi/agent/logs/jianjie-rpi-state-brief.jsonl`（设置 `RPI_CODING_AGENT_DIR` 时写入该 agent 目录下的 `logs/`）。请求记录包含 history、currentPrompt、实际发送的 prompt/requestBody、配置与实际历史轮数、超时/token预算；历史轮次在提示词中以 `<Histories>` 内的 `<user>/<assistant>` 标签呈现。日志包含用户输入与历史上下文，请按敏感对话数据保管。不记录 API key、请求头或原始 HTTP 响应。
+**审计日志**：摘要与增强各自的 `log.enabled`（默认 true）控制是否写入成对 JSONL 日志，`log.keepPairs`（默认 5）控制文件中保留的最近成对记录数（1 对 = request + response）。摘要日志：`~/.rpi/agent/logs/jianjie-rpi-state-brief.jsonl`；增强日志：`~/.rpi/agent/logs/jianjie-rpi-state-enhance.jsonl`。请求记录包含 history、currentPrompt、实际发送的 prompt/requestBody、配置与实际历史轮数、超时/token预算；日志包含用户输入与历史上下文，请按敏感对话数据保管。不记录 API key、请求头或原始 HTTP 响应。
+
+`enhance.prompt`：F2 增强的提示词模板（XML），支持 `{{history}}`、`{{draft}}` 占位符；`enhance.rounds`（默认 5）控制增强结合的历史轮数。
 
 ## 安装
 

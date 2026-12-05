@@ -9,8 +9,6 @@ use crate::events::EventContext;
 use crate::history;
 #[path = "brief/http.rs"]
 pub(crate) mod http;
-#[path = "brief/log.rs"]
-mod log;
 #[path = "brief/panel.rs"]
 mod panel;
 #[path = "brief/persist.rs"]
@@ -84,28 +82,39 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
     let timeout_secs = ctx.settings.settings.brief_timeout_secs;
     let max_tokens = ctx.settings.settings.brief_max_tokens;
     let prompt_template = ctx.settings.settings.brief_prompt.clone();
+    let log_config = crate::logger::LogConfig {
+        enabled: ctx.settings.settings.brief_log_enabled,
+        keep_pairs: ctx.settings.settings.brief_log_keep_pairs,
+    };
     let ctx_for_worker = Arc::clone(&ctx);
     std::thread::spawn(move || {
         let full_prompt = render_brief_prompt(&prompt_template, &history_block, &prompt);
         let result = http::summarize(&provider, &model, timeout_secs, max_tokens, &full_prompt);
-        let log_result = match &result {
-            Ok(summary) => Ok(summary.as_str()),
-            Err(error) => Err(error.as_str()),
-        };
-        if let Err(error) = log::write_pair(
-            &format!("seq-{seq}"),
-            &provider,
-            &model,
-            history_rounds_requested,
-            history_rounds_included,
-            &history_block,
-            &prompt,
-            &full_prompt,
-            timeout_secs,
-            max_tokens,
-            log_result,
-        ) {
-            notify_brief_error(&ctx_for_worker.api, &format!("写入摘要日志失败：{error}"));
+        if log_config.enabled {
+            let log_result = match &result {
+                Ok(summary) => Ok(summary.as_str()),
+                Err(error) => Err(error.as_str()),
+            };
+            let input = crate::logger::LogInput {
+                request_id: &format!("seq-{seq}"),
+                provider: &provider,
+                model: &model,
+                history_rounds_requested: history_rounds_requested,
+                history_rounds_included: history_rounds_included,
+                history: &history_block,
+                current_prompt: &prompt,
+                full_prompt: &full_prompt,
+                timeout_secs: timeout_secs,
+                max_tokens: max_tokens,
+            };
+            if let Err(error) = crate::logger::write_pair(
+                crate::logger::LogKind::Brief,
+                &input,
+                log_config,
+                log_result,
+            ) {
+                notify_brief_error(&ctx_for_worker.api, &format!("写入摘要日志失败：{error}"));
+            }
         }
         if ctx_for_worker.seq.load(Ordering::SeqCst) != seq {
             return; // 新提交已开始，旧结果不再显示。
@@ -117,14 +126,8 @@ pub fn on_before_agent_start(ctx: Arc<EventContext>, payload: &str) {
                     if let Err(error) = panel::show(&ctx_for_worker.api, &format!("✎ {clamped}"))
                     {
                         notify_brief_error(&ctx_for_worker.api, &error);
-                    } else if let Ok(mut until) = ctx_for_worker.brief_until.lock() {
-                        *until = Some(
-                            Instant::now()
-                                + Duration::from_millis(
-                                    ctx_for_worker.settings.settings.brief_clear_ms,
-                                ),
-                        );
                     }
+                    // 摘要常驻：不设到期时间，仅被下一条摘要替换。
                     if ctx_for_worker.settings.settings.persist_history {
                         let rounds = ctx_for_worker
                             .history
@@ -155,9 +158,6 @@ fn show_brief_failure(ctx: &EventContext, seq: u64, error: &str) {
     if let Err(panel_error) = panel::show(&ctx.api, "✗ 摘要获取失败") {
         notify_brief_error(&ctx.api, &panel_error);
     }
-    if let Ok(mut until) = ctx.brief_until.lock() {
-        *until = Some(Instant::now() + Duration::from_millis(ctx.settings.settings.brief_clear_ms));
-    }
     notify_brief_error(&ctx.api, &format!("摘要生成失败：{error}"));
 }
 
@@ -180,28 +180,6 @@ pub fn persist_load() -> Result<Vec<history::RoundSnapshot>, String> {
 /// 消费摘要历史缓存（回填后删除文件）。
 pub fn persist_consume() -> Result<(), String> {
     persist::consume()
-}
-
-/// 处理摘要显示超时；过期面板被隐藏，状态栏 SetStatus 不受影响。
-pub fn expire_panel(ctx: &EventContext) {
-    let expired = ctx
-        .brief_until
-        .lock()
-        .ok()
-        .and_then(|mut until| {
-            if until.is_some_and(|deadline| Instant::now() >= deadline) {
-                *until = None;
-                Some(true)
-            } else {
-                Some(false)
-            }
-        })
-        .unwrap_or(false);
-    if expired {
-        if let Err(error) = panel::hide(&ctx.api) {
-            notify_brief_error(&ctx.api, &format!("关闭摘要面板失败：{error}"));
-        }
-    }
 }
 
 #[cfg(test)]

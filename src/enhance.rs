@@ -83,23 +83,16 @@ pub fn set_editor_text(api: &llm::ActionApi, text: &str) -> Result<(), String> {
 }
 
 /// enhance 提示词模板（enhance.prompt 语义，FR-3.2.3）。
+/// 使用内置默认模板生成 enhance 提示词（供默认行为与测试使用）。
 pub fn enhance_prompt(history: &str, draft: &str) -> String {
-    format!(
-        "<role>\n你是提示词优化助手。把用户的简单需求增强为结构化提示词。\n\
-         保留原始意图，补全模糊信息。不给出解决方案，不执行任务。\n</role>\n\n\
-         <history>\n{history}\n</history>\n\n\
-         <workflow>\n\
-         从历史对话提取仍然生效的约束、术语与既有结论；\n\
-         补全缺失的任务目标、输出要求与任务约束；\n\
-         删除冗余、矛盾与无关内容；\n\
-         不确定或缺失的信息写【待补充】，不编造。\n</workflow>\n\n\
-         <output_format>\n\
-         用 Markdown 输出，包含四个二级标题，顺序固定，不输出其他章节：\n\
-         ## 任务目标\n## 输出要求\n## 任务约束\n## 注意事项\n\
-         </output_format>\n\n\
-         <本次草稿>\n{draft}\n</本次草稿>\n\n\
-         只输出 Markdown 正文，四个标题必须齐全且顺序不变。"
-    )
+    render_enhance_prompt(crate::settings::DEFAULT_ENHANCE_PROMPT, history, draft)
+}
+
+/// 展开 JSON 配置中的 enhance 提示词占位符。
+pub fn render_enhance_prompt(template: &str, history: &str, draft: &str) -> String {
+    template
+        .replace("{{history}}", history)
+        .replace("{{draft}}", draft)
 }
 
 /// F2 按下时的处理（FR-3.1 ~ FR-3.3）。
@@ -140,13 +133,20 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
 
     // 4. 后台增强（NFR-3）：完成后弹出 selector 问答，由用户决定去留。
     let history_block = ctx.history.block(ctx.settings.settings.enhance_rounds);
+    let history_rounds_requested = ctx.settings.settings.enhance_rounds;
+    let history_rounds_included = ctx.history.len().min(history_rounds_requested);
     let timeout_secs = ctx.settings.settings.llm_timeout_secs;
     flash_status(&ctx, "✎ enhancing…");
     let provider = ctx.settings.settings.brief_provider.clone();
     let model = ctx.settings.settings.brief_model.clone();
     let max_tokens = ctx.settings.settings.brief_max_tokens;
+    let prompt_template = ctx.settings.settings.enhance_prompt.clone();
+    let log_config = crate::logger::LogConfig {
+        enabled: ctx.settings.settings.enhance_log_enabled,
+        keep_pairs: ctx.settings.settings.enhance_log_keep_pairs,
+    };
     std::thread::spawn(move || {
-        let full_prompt = enhance_prompt(&history_block, &draft);
+        let full_prompt = render_enhance_prompt(&prompt_template, &history_block, &draft);
         let result = crate::brief::http::summarize(
             &provider,
             &model,
@@ -155,6 +155,32 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
             &full_prompt,
         );
         ctx.busy.store(false, Ordering::SeqCst);
+        if log_config.enabled {
+            let log_result = match &result {
+                Ok(text) => Ok(text.as_str()),
+                Err(error) => Err(error.as_str()),
+            };
+            let input = crate::logger::LogInput {
+                request_id: "f2",
+                provider: &provider,
+                model: &model,
+                history_rounds_requested: history_rounds_requested,
+                history_rounds_included: history_rounds_included,
+                history: &history_block,
+                current_prompt: &draft,
+                full_prompt: &full_prompt,
+                timeout_secs: timeout_secs,
+                max_tokens: max_tokens,
+            };
+            if let Err(error) = crate::logger::write_pair(
+                crate::logger::LogKind::Enhance,
+                &input,
+                log_config,
+                log_result,
+            ) {
+                flash_status(&ctx, &format!("✎ 写入增强日志失败: {error}"));
+            }
+        }
         match result {
             Ok(enhanced) => {
                 // 原文先入撤销缓存；selector 各选项的写入路径共用它，Ctrl+Z 可回滚。
@@ -162,7 +188,7 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
                     *undo = Some(draft.clone());
                 }
                 flash_status(&ctx, "✎ enhanced，请在弹窗中选择是否使用");
-                offer_enhanced_text(&ctx.api, &draft, &enhanced);
+                offer_enhanced_text(&ctx.api, &enhanced);
             }
             Err(error) => {
                 // 保持草稿原样；具体失败原因显示在状态栏。
@@ -173,7 +199,7 @@ pub fn on_enhance_key(ctx: Arc<EventContext>, _payload: &str) {
 }
 
 /// 弹出增强结果问答：使用 / 弃用 / 自定义编辑。阻塞在宿主 spawned 线程等待 TUI 应答。
-fn offer_enhanced_text(api: &llm::ActionApi, original_draft: &str, enhanced: &str) {
+fn offer_enhanced_text(api: &llm::ActionApi, enhanced: &str) {
     let request_id = format!(
         "enhance-{}",
         std::time::SystemTime::now()
